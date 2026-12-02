@@ -1,90 +1,97 @@
 //! ASCII World Engine (`ascii-we`): an evolving ASCII world driven by inference.
 //!
-//! Skeleton only — verbs report themselves as unimplemented and exit non-zero.
+//! CLI parse + dispatch; the verbs live in their modules per design.md's module layout.
 //! Implementation proceeds per `openspec/changes/add-world-engine-core/tasks.md`.
 
+mod cli;
 mod config;
+mod display;
+mod provider;
+mod render;
+mod sanitize;
+mod store;
+#[cfg(test)]
+mod testing;
+mod tick;
 
-use anyhow::Result;
-use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use anyhow::{bail, Result};
+use clap::Parser;
 
-use crate::config::DisplayMode;
-
-#[derive(Parser)]
-#[command(
-    name = "ascii-we",
-    version,
-    about = "An evolving ASCII world driven by inference, living in your terminal"
-)]
-struct Cli {
-    /// Path to the engine config file (default ./config.toml)
-    #[arg(long, default_value = "config.toml")]
-    config: PathBuf,
-
-    /// Override the configured display mode on viewing verbs
-    #[arg(long, value_enum)]
-    mode: Option<DisplayMode>,
-
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Advance a world one tick (model call, new frame, display)
-    Tick { world: String },
-    /// Tick a world forever at its theme interval
-    Run { world: String },
-    /// List worlds and their current frame number
-    List,
-    /// Move HEAD back to a frame (non-destructive; old future stays replayable)
-    Revert {
-        world: String,
-        /// Frame number to make current
-        #[arg(long)]
-        to: u32,
-    },
-    /// Render a frame (default: HEAD) to current.png without ticking
-    Show {
-        world: String,
-        /// Frame number to render (default: HEAD)
-        #[arg(long)]
-        frame: Option<u32>,
-        /// Whether to run the wallpaper hook after rendering
-        #[arg(long, default_value_t = true)]
-        wallpaper: bool,
-    },
-    /// Terminal flipbook replay of a frame range
-    Play {
-        world: String,
-        /// First frame to play
-        #[arg(long, default_value_t = 1)]
-        from: u32,
-        /// Last frame to play (default: HEAD)
-        #[arg(long)]
-        to: Option<u32>,
-        /// Pause between frames, milliseconds
-        #[arg(long, default_value_t = 800)]
-        delay_ms: u64,
-    },
-}
-
-fn unimplemented(verb: &str, task: &str) -> Result<()> {
-    anyhow::bail!(
-        "{verb} is not implemented yet — see openspec/changes/add-world-engine-core/tasks.md ({task})"
-    )
-}
+use crate::cli::{Cli, Command};
+use crate::config::{resolve_display_mode, Config, DisplayMode, Theme};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    run(cli)
+}
 
+fn run(cli: Cli) -> Result<()> {
+    let worlds = store::worlds_root();
     match cli.command {
-        Command::Tick { .. } => unimplemented("tick", "4.1"),
-        Command::Run { .. } => unimplemented("run", "4.2"),
-        Command::List => unimplemented("list", "7.1"),
-        Command::Revert { .. } => unimplemented("revert", "3.3"),
-        Command::Show { .. } => unimplemented("show", "6.3"),
-        Command::Play { .. } => unimplemented("play", "5.5"),
+        // list and revert work on world state alone; they do not need config.toml
+        // (a fresh clone can list worlds before any configuration exists).
+        Command::List => {
+            for (name, head) in store::list_worlds(&worlds)? {
+                println!("{name}  (frame {head:06})");
+            }
+            Ok(())
+        }
+        Command::Revert { world, to } => {
+            let dir = store::ensure_world(&worlds, &world)?;
+            store::revert(&dir, to)?;
+            println!(
+                "[{world}] HEAD moved to {to:06} — later frames are preserved and replayable; \
+                 ticking now forks a new timeline from {to:06}"
+            );
+            Ok(())
+        }
+        Command::Tick { world } => {
+            let cfg = Config::load(&cli.config)?;
+            let mode = resolve_display_mode(cfg.display.display, cli.mode);
+            tick::tick_once(&worlds, &world, &cfg, mode)?;
+            Ok(())
+        }
+        Command::Run { world } => {
+            let cfg = Config::load(&cli.config)?;
+            let mode = resolve_display_mode(cfg.display.display, cli.mode);
+            tick::run(&worlds, &world, &cfg, mode)
+        }
+        Command::Show {
+            world,
+            frame,
+            wallpaper,
+        } => {
+            let cfg = Config::load(&cli.config)?;
+            let mode = resolve_display_mode(cfg.display.display, cli.mode);
+            let dir = store::ensure_world(&worlds, &world)?;
+            let theme = Theme::load(&dir, &world)?;
+            let n = match frame {
+                Some(n) => n,
+                None => store::head_number(&dir)?,
+            };
+            if n == 0 {
+                bail!("world \"{world}\" has no frames yet — run a tick first");
+            }
+            let frame = store::load_frame(&dir, n)?;
+            // HEAD is untouched: show renders on demand without ticking.
+            let png = render::render_and_set_wallpaper(&dir, &frame, &theme, &cfg, wallpaper)?;
+            println!("[{world}] rendered frame {n:06} -> {}", png.display());
+            if matches!(mode, DisplayMode::Terminal | DisplayMode::Both) {
+                display::draw_frame(&world, &frame, &theme, &cfg)?;
+            }
+            Ok(())
+        }
+        Command::Play {
+            world,
+            from,
+            to,
+            delay_ms,
+        } => {
+            let cfg = Config::load(&cli.config)?;
+            let dir = store::ensure_world(&worlds, &world)?;
+            let theme = Theme::load(&dir, &world)?;
+            let to = to.unwrap_or_else(|| store::head_number(&dir).unwrap_or(from));
+            display::play(&dir, &world, from, to, delay_ms, &theme, &cfg)
+        }
     }
 }

@@ -1,0 +1,32 @@
+# Kingdoms — a small realm watched over by a court scribe.
+#
+# The court-scribe chronicle voice and the rare-drama instruction are spec requirements
+# (world-themes: ship two proving themes). Drama is prompt wording, not engine logic.
+
+interval_mins = 30
+
+system_prompt = """
+You are painting a small medieval kingdom seen from above — a walled town, fields, a river,
+a keep — as a grid of monospace characters. The layout persists from tick to tick: the walls
+and the keep hold their places, fields ripen and are harvested, the river keeps its course.
+
+Draw with these glyphs only: # stone wall, H hall or tower, + gate, = road or bridge,
+~ river water, . field or grass, , orchard or scrub, ^ hills, T tree, " crops, * torch
+or banner.
+
+The chronicle is written by the court scribe: formal, dry, fond of titles, weather and grain
+prices. Small events are recorded with equal solemnity.
+"""
+
+tick_instruction = """
+Most days are quiet: markets, repairs, sowing and harvest, the slow turn of seasons. Roughly
+one tick in ten brings true drama — a birth, a death, a visit, a betrayal, a fire — and when
+it comes, the scribe records it plainly and the scene shows its traces.
+"""
+
+genesis = """
+It is dawn on the founding day. Draw the walled town on its river: walls, keep, gate, a first
+patch of fields. The scribe opens the chronicle with a sentence marking the founding.
+"""
+
+palette = { "#" = "#8d99ae", "H" = "#6d597a", "+" = "#7f5539", "=" = "#b08968", "~" = "#4a90d9", "." = "#a3b18a", "," = "#8a9a5b", "^" = "#adb5bd", "T" = "#2d6a4f", "\"" = "#e9c46a", "*" = "#ffd60a" }

@@ -12,25 +12,185 @@ non-destructive: revert to any past frame, replay any span, or fork alternate ti
 - Specs, requirements and decisions: [`openspec/`](openspec/) (see
   [`openspec/project.md`](openspec/project.md)); hard constraints for agents in
   [`openspec/config.yaml`](openspec/config.yaml).
-- Status: pre-implementation. The founding change
-  [`openspec/changes/add-world-engine-core/`](openspec/changes/add-world-engine-core/) defines
-  everything the first working version does.
 
 ## Getting started
 
-Not implemented yet — this section lands with the founding change (task 7.2). The shape:
-
 ```bash
-cp config.example.toml config.toml   # provider + render settings; key via INCEPTRON_API_KEY
-export INCEPTRON_API_KEY=...         # or point api_key_env at Ollama's keyless local endpoint
-ascii-we run forest                  # watch the forest live in your terminal
-ascii-we revert forest --to 3        # time travel; ticks then fork an alternate timeline
+cargo build
+cp config.example.toml config.toml    # provider + render settings; key via INCEPTRON_API_KEY
+export INCEPTRON_API_KEY=...          # or use the keyless Ollama quickstart below
+cargo run -- list                     # forest and kingdoms, both at frame 000000
+cargo run -- run forest               # watch the forest live in your terminal
 ```
 
-## Layout
+Ctrl-C stops a run cleanly: cursor restored, last frame left on screen, exit 0.
 
-| Path | What |
+## Quickstart: Inceptron (default)
+
+`config.example.toml` already points at Inceptron's OpenAI-compatible endpoint:
+
+```toml
+[provider]
+base_url = "https://api.inceptron.io/v1"
+model = "zai-org/GLM-5.3-Flash"
+api_key_env = "INCEPTRON_API_KEY"
+```
+
+```bash
+export INCEPTRON_API_KEY=...          # from your Inceptron account; never committed
+cargo run -- tick forest              # genesis: frame 000001 from the theme's genesis prompt
+cargo run -- tick forest              # ordinary tick: advances from the previous frame
+cargo run -- show forest              # render HEAD to worlds/forest/current.png
+```
+
+## Quickstart: Ollama (local, keyless)
+
+```toml
+[provider]
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5:7b"                  # any model that follows the reply format
+temperature = 0.9
+# no api_key / api_key_env: the request is sent without an Authorization header
+# Some models (e.g. qwen3-coder) ramble without a ceiling on grid-like prompts — cap them:
+# payload_extra = { max_tokens = 2048 }
+```
+
+```bash
+ollama serve &                        # if it isn't running already
+cargo run -- run forest
+```
+
+Small local models are more likely to produce unusable output; the engine stands still on
+those ticks (no frame written, exit 0) instead of corrupting the world.
+
+## CLI
+
+All verbs accept `--config <path>` (default `./config.toml`) and, on viewing verbs,
+`--mode <terminal|wallpaper|both>` which overrides the configured display mode for that
+invocation. Worlds live under `worlds/<name>/`; verbs that need the provider or renderer
+fail fast with a clear message if `config.toml` is missing or unparsable.
+
+| Verb | What it does |
 |---|---|
-| `src/` | The `ascii-we` binary (Rust, blocking, no async) |
-| `worlds/` | Per-world directories: `theme.toml` (committed) + runtime state (gitignored) |
-| `openspec/` | Specs, decisions and change history — the source of truth |
+| `tick <world>` | One inference call → next frame (genesis if the world is empty). Stands still (exit 0) on unusable output; fails non-zero on provider/config errors. |
+| `run <world>` | Ticks forever at the theme's `interval_mins`; failed ticks are logged and the loop continues; Ctrl-C exits cleanly. |
+| `list` | Every directory under `worlds/` with its current HEAD frame number. |
+| `revert <world> --to N` | Moves HEAD to frame N (must exist). Later frames stay on disk and replayable. |
+| `show <world> [--frame N] [--wallpaper <bool>]` | Renders a frame (default: HEAD) to `current.png` without ticking; HEAD untouched. |
+| `play <world> [--from N] [--to M] [--delay-ms D]` | Terminal flipbook over existing frames N..M with chronicle headers. |
+
+### Time travel and forks
+
+`revert` never deletes anything: HEAD is just a pointer. Ticking from an older frame continues
+numbering at N+1 — if that number is free you have forked an alternate timeline and the old
+future is still playable (`play --from 88 --to 142`). If frame N+1 already exists (a preserved
+later frame), the engine **refuses to write** (fork collision): nothing is written, HEAD is
+unchanged, and the message explains your options. Automatic fork snapshots arrive with the
+future `add-snapshot-command` change.
+
+## Configuration reference (`config.toml`, gitignored)
+
+```toml
+[provider]
+base_url    = "https://api.inceptron.io/v1"  # any OpenAI-compatible /chat/completions endpoint
+model       = "zai-org/GLM-5.3-Flash"
+api_key     = "inline"            # allowed but forbidden by repo rules — prefer api_key_env
+api_key_env = "INCEPTRON_API_KEY" # resolved at runtime; omit both for keyless local providers
+temperature = 0.9                 # default
+# payload_extra = { reasoning_effort = "low" }  # merged verbatim into the request body;
+                                                # never overwrites model/messages/temperature
+
+[render]
+cols      = 80                    # grid is locked in the engine (default 80x24)
+rows      = 24
+font_path = "/System/Library/Fonts/Menlo.ttc"
+font_size = 14.0                  # PNG cell width comes from the font's advance of 'M'
+fg        = "#c7c7c7"             # default glyph colour (terminal + PNG)
+bg        = "#101410"             # PNG background
+
+[display]
+display = "terminal"              # terminal (default) | wallpaper | both
+# wallpaper_cmd = "osascript -e 'tell application \"System Events\" to tell every desktop to set picture to POSIX file \"{file}\"'"
+```
+
+- `payload_extra` keys are provider-specific knobs merged into the JSON body verbatim; core
+  fields always win.
+- `wallpaper_cmd` is a shell template; `{file}` is replaced with the rendered PNG path. Its
+  failure is a warning — the tick still succeeds and the PNG remains saved.
+- Request timeout is a fixed 600 s so a hung provider cannot stall `run` forever.
+
+### Display modes
+
+| Mode | Behaviour after an accepted tick |
+|---|---|
+| `terminal` (default) | Clear-and-redraw live view: chronicle header + coloured grid, 24-bit ANSI. No PNG, no wallpaper. |
+| `wallpaper` | No terminal view; renders `current.png` and runs `wallpaper_cmd`. |
+| `both` | Terminal view **and** PNG + wallpaper. |
+
+When stdout is not a TTY (launchd, pipes) the terminal view is skipped silently; ticking,
+frame storage, and PNG rendering are unaffected. A terminal smaller than the grid warns once
+on stderr and renders anyway.
+
+## World themes (`worlds/<name>/theme.toml`, committed)
+
+```toml
+interval_mins   = 10              # pacing knob the engine reads
+system_prompt   = """..."""       # the place, palette glyphs, chronicle voice
+tick_instruction = """..."""      # optional tone/event-cadence bias
+genesis         = """..."""       # first-frame prompt (required to start a world)
+palette         = { "T" = "#2d6a4f", "~" = "#4a90d9" }  # glyph -> colour, terminal + PNG
+```
+
+Frame files are `worlds/<name>/history/NNNNNN.txt` (line 1: `#` chronicle; rest: the grid) and
+are **immutable** — no command modifies or deletes them. `HEAD`, `history/` and `current.png`
+are gitignored runtime state; back a world up with plain `cp -r`.
+
+## Wallpaper mode under launchd
+
+Save as `~/Library/LaunchAgents/io.ascii-we.wallpaper.plist` (adjust paths; `INCEPTRON_API_KEY`
+goes in the environment or an `EnvironmentVariables` dict — never in the repo):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key><string>io.ascii-we.wallpaper</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>/usr/local/bin/ascii-we</string>
+      <string>--config</string>
+      <string>/Users/you/ascii-world-engine/config.toml</string>
+      <string>run</string>
+      <string>kingdoms</string>
+      <string>--mode</string>
+      <string>wallpaper</string>
+    </array>
+    <key>WorkingDirectory</key><string>/Users/you/ascii-world-engine</string>
+    <key>EnvironmentVariables</key>
+    <dict><key>INCEPTRON_API_KEY</key><string>YOUR_KEY</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/tmp/ascii-we.out.log</string>
+    <key>StandardErrorPath</key><string>/tmp/ascii-we.err.log</string>
+  </dict>
+</plist>
+```
+
+```bash
+launchctl load ~/Library/LaunchAgents/io.ascii-we.wallpaper.plist
+```
+
+`WorkingDirectory` matters: worlds resolve relative to it. Without a TTY the terminal view is
+skipped and only the wallpaper updates.
+
+## Development
+
+```bash
+cargo test     # the gate: 0 failed, 0 filtered
+cargo fmt && cargo clippy
+```
+
+Provider/network behaviour is verified manually against Inceptron (real key from the
+environment) and Ollama (local) — never hardcode keys in tests. Implementation status and
+decisions live in [`openspec/changes/add-world-engine-core/`](openspec/changes/add-world-engine-core/).

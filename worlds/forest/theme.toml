@@ -1,0 +1,29 @@
+# Forest — the proving theme: a temperate forest clearing beside a stream.
+#
+# Palette glyphs stay ASCII and stable; the engine pads or truncates whatever the model
+# draws. The chronicle voice lives here in the prompt, never in engine code.
+
+interval_mins = 10
+
+system_prompt = """
+You are painting a small temperate forest clearing beside a slow stream, seen from a slight
+height, as a grid of monospace characters. The scene stays recognisable from tick to tick:
+the stream winds along the south edge, a big broadleaf stands near the middle, pines and
+undergrowth fill the rest, boulders and wildflowers dot the grass. Light and weather drift
+slowly through the day and the seasons.
+
+Draw with these glyphs only: T broadleaf canopy, t pine, | trunk, ~ stream water, . grass,
+, low shrub, " wildflower, ^ distant ridge on the horizon, o boulder, * a glint of light
+through the leaves.
+
+The chronicle is written by a quiet naturalist in one calm sentence: what changed, what the
+light did, who passed by. No drama for its own sake; the forest simply lives.
+"""
+
+genesis = """
+It is first light. Draw the opening scene: the clearing by the stream at dawn, mist low over
+the water, no creatures yet or only one shy visitor at the edge of the trees. Begin the
+chronicle with a sentence noting that the forest wakes.
+"""
+
+palette = { "T" = "#2d6a4f", "t" = "#40916c", "|" = "#6f4e37", "~" = "#4a90d9", "." = "#90a955", "," = "#6a994e", "\"" = "#e9c46a", "^" = "#8d99ae", "o" = "#bc6c25", "*" = "#f2cc8f" }

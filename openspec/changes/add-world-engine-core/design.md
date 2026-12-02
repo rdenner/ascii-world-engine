@@ -81,6 +81,29 @@ dependency set.
 - Which `payload_extra` knobs Inceptron actually needs (e.g. `reasoning_effort`) — resolved
   empirically during task 2.2's manual provider tests, not blocking.
 
+## Findings (task 2.2 manual provider tests, 2026-12-02)
+
+- Inceptron accepts the engine's plain request (no required `payload_extra` knobs) but a
+  genesis tick with `zai-org/GLM-5.3-Flash` exceeded the initial 180 s client timeout;
+  `REQUEST_TIMEOUT` raised to 600 s. On timeout the invariant held: exit 1, no frame written,
+  HEAD untouched. The owner's working reference (`opencode.json`) runs this model with
+  temperature 1 / top_p 0.95 / reasoning_effort medium-high — `payload_extra` remains the
+  escape hatch if a world wants those.
+- Inceptron genesis tick (forest): success in 5 m 50 s, 44,209 tokens (reasoning-heavy);
+  frame 000001 exactly chronicle + 24x80 grid, chronicle capped at 200 chars.
+- Ollama genesis tick (kingdoms, `qwen3-coder:30b`, keyless — no Authorization header):
+  success in ~18 s, 961 tokens, same code path, frame 000001 exact, court-scribe voice from
+  the theme prompt.
+- Ollama ordinary ticks with `qwen3-coder:30b` run away without a token ceiling (identical
+  prompt completes in 4.4 s with `max_tokens = 2048`; uncapped it burns past the 600 s client
+  timeout toward the 32k context on grid-like content). Fix at the config layer, not the
+  engine: `payload_extra = { max_tokens = 2048 }` — the merge carried it verbatim and core
+  fields stayed intact. Ordinary engine tick then succeeded in 4.7 s (frame 000002).
+- Provider runs also verified, through the same code paths: piped non-TTY `run kingdoms`
+  ticks with zero escape-sequence output (task 5.3); `run forest --mode terminal` with
+  config `display = "both"` rendered no PNG and no escapes (task 7.1); `play kingdoms
+  --from 1 --to 5` played all five frames in order, 24 coloured rows per frame (task 5.5).
+
 ## Risks / Trade-offs
 
 - Blocking HTTP means a hung provider stalls `run` between ticks; mitigate with a request
