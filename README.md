@@ -99,6 +99,22 @@ cargo run -- cost forest               # last 24h + all-time totals, $/frame ave
 jq -r '.ts | todate' worlds/forest/usage.jsonl   # timestamps are epoch seconds
 ```
 
+### World memory (lexicon + chronicle window)
+
+The model can name new recurring structures it draws by appending a `~~~blocks` fence after
+the grid — one entry per block: `name — short description`, then its ASCII stencil indented
+two spaces (≤8 rows × 24 columns). The engine validates and stores them in the world's
+`lexicon.toml` (capped at 24; re-registering a name updates it), and every later prompt
+carries a KNOWN SHAPES legend so the model recognises what it has already built instead of
+re-deriving it from anonymous pixels. The engine never assembles the grid from blocks — the
+model still draws every pixel, and malformed block entries are simply skipped.
+
+How much event history each prompt carries is a theme setting (`theme.toml`):
+
+```toml
+chronicle_window = 10    # recent chronicle entries sent with every ordinary tick (default 5)
+```
+
 ### Time travel and forks
 
 `revert` never deletes anything: HEAD is just a pointer. Ticking from an older frame continues

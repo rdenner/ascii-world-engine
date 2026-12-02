@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::config::{Config, DisplayMode, Theme};
 use crate::display::{self, TermGuard};
 use crate::provider::{ChatClient, Provider, Usage};
-use crate::{render, sanitize, store, usage};
+use crate::{lexicon, render, sanitize, store, usage};
 
 /// Outcome of one tick. The CLI prints its effects directly; the fields are consumed
 /// by the stubbed-provider tests (task 4.1) and by future changes reading tick results.
@@ -22,14 +22,20 @@ pub struct TickReport {
 }
 
 /// The engine's standard reply contract, sent with every request. Reflects the
-/// engine-locked grid; the model never controls dimensions.
+/// engine-locked grid; the model never controls dimensions. The optional `~~~blocks`
+/// fence (add-world-memory) lets the model register new recurring structures.
 pub fn standard_instruction(cols: u32, rows: u32) -> String {
     format!(
         "Advance the world by a few minutes of its time. Mostly quiet: small shifts in light, \
          weather, growth, idle movement; at most one subtle event. Reply format (mandatory): \
          the first line is the chronicle entry for this moment and starts with '#'; after it \
          come the grid lines — exactly {rows} lines of exactly {cols} ASCII characters, the \
-         full scene redrawn. No code fences, no commentary."
+         full scene redrawn. No code fences, no commentary. Optionally, after the grid, name \
+         any NEW recurring structure you introduced in a '~~~blocks' fence — one entry per \
+         block: 'name — short description' on its own line (one-word name), then its current \
+         ASCII stencil indented two spaces (at most 8 rows of 24 columns); for example: \
+         '~~~blocks' / 'broadleaf — the old broadleaf by the stream' / '  \\\\T/' / '~~~'. \
+         Skip structures already listed under KNOWN SHAPES."
     )
 }
 
@@ -50,13 +56,14 @@ pub fn tick_once_with(
     let dir = store::ensure_world(root, world)?;
     let theme = Theme::load(&dir, world)?;
     let (cols, rows) = (cfg.render.cols, cfg.render.rows);
+    let lexicon = load_lexicon(&dir, world);
 
     let head = store::head_number(&dir)?;
     // Fail fast on a fork collision before spending a provider call.
     store::check_no_fork(&dir, head)
         .with_context(|| format!("world \"{world}\" cannot advance from frame {head:06}"))?;
 
-    let (system, user) = compose_request(&dir, &theme, head, cols, rows)
+    let (system, user) = compose_request(&dir, &theme, head, cols, rows, &lexicon)
         .with_context(|| format!("preparing the tick for world \"{world}\""))?;
 
     let completion = match client.chat(&system, &user) {
@@ -82,8 +89,10 @@ pub fn tick_once_with(
         }
     };
 
-    let Some(sanitized) = sanitize::sanitize(&completion.content, cols as usize, rows as usize)
-    else {
+    // The blocks fence is split off before sanitisation: the grid contract is unchanged.
+    let (art_body, blocks_section) = sanitize::extract_blocks(&completion.content);
+
+    let Some(sanitized) = sanitize::sanitize(&art_body, cols as usize, rows as usize) else {
         display::print_line(&format!(
             "[{world}] the world stood still: unusable model output, frame {head:06} kept"
         ));
@@ -98,6 +107,10 @@ pub fn tick_once_with(
 
     let n = store::append_frame(&dir, head, &sanitized.chronicle, &sanitized.grid)?;
     display::print_line(&format!("[{world}] frame {n:06}: {}", sanitized.chronicle));
+
+    // The frame is written: memory only ever reflects worlds that actually advanced.
+    let block_lines: Vec<&str> = blocks_section.iter().map(String::as_str).collect();
+    register_blocks(&dir, world, &lexicon, &block_lines, n);
 
     let frame = store::load_frame(&dir, n)?;
     show_frame(&dir, world, &frame, &theme, cfg, mode)?;
@@ -142,14 +155,15 @@ fn log_call(
 }
 
 /// Build the (system, user) message pair: genesis when the world is empty, otherwise the
-/// previous frame verbatim, the last up-to-five chronicle lines, theme flavour, and the
-/// standard advance instruction.
+/// previous frame verbatim, the theme's chronicle window, the lexicon legend, theme
+/// flavour, and the standard advance instruction. Genesis never carries a legend.
 fn compose_request(
     dir: &Path,
     theme: &Theme,
     head: u32,
     cols: u32,
     rows: u32,
+    lexicon: &lexicon::Lexicon,
 ) -> Result<(String, String)> {
     let system = theme.system_prompt.clone();
     let user = if head == 0 {
@@ -160,7 +174,8 @@ fn compose_request(
         format!("{genesis}\n\n{}", standard_instruction(cols, rows))
     } else {
         let prev = store::load_frame(dir, head)?;
-        let recent = store::recent_chronicles(dir, head, store::CHRONICLE_WINDOW)?;
+        let window = theme.chronicle_window.unwrap_or(store::CHRONICLE_WINDOW);
+        let recent = store::recent_chronicles(dir, head, window)?;
         let mut user = format!(
             "PREVIOUS FRAME (redraw it in full, then advance it):\n{}\n",
             prev.grid.join("\n")
@@ -173,6 +188,18 @@ fn compose_request(
                 user.push('\n');
             }
         }
+        if let Some(legend) = lexicon::format_legend(lexicon) {
+            user.push('\n');
+            user.push_str(&legend);
+        } else {
+            // Bootstrap invitation (design.md decision 8): gone once the legend exists.
+            user.push_str(
+                "\nSHAPE REGISTRY: no shapes are named yet. If the scene contains recurring \
+                 structures worth naming (a tree, a bird, a building), register one or two in \
+                 a '~~~blocks' fence this tick — one-word name, a dash, a short description, \
+                 then the shape's ASCII stencil indented two spaces.\n",
+            );
+        }
         if let Some(instruction) = &theme.tick_instruction {
             user.push('\n');
             user.push_str(instruction);
@@ -183,6 +210,42 @@ fn compose_request(
         user
     };
     Ok((system, user))
+}
+
+/// Tolerant lexicon load (design.md decision 7): a corrupt file must not freeze the
+/// world — warn, rename it aside, and continue with an empty registry.
+fn load_lexicon(dir: &Path, world: &str) -> lexicon::Lexicon {
+    match lexicon::load(dir) {
+        Ok(lex) => lex,
+        Err(e) => {
+            display::print_err_line(&format!(
+                "[{world}] warning: ignoring unreadable lexicon: {e:#}"
+            ));
+            let path = lexicon::path(dir);
+            let _ = std::fs::rename(&path, path.with_extension("toml.bad"));
+            lexicon::Lexicon::default()
+        }
+    }
+}
+
+/// Persist the reply's valid block entries onto the world's lexicon. Failures warn and
+/// carry on: memory is a bonus, never a reason to fail an otherwise-good tick.
+fn register_blocks(
+    dir: &Path,
+    world: &str,
+    lexicon: &lexicon::Lexicon,
+    block_lines: &[&str],
+    frame: u32,
+) {
+    let parsed = lexicon::parse_section(block_lines, frame);
+    if parsed.is_empty() {
+        return;
+    }
+    let mut updated = lexicon.clone();
+    updated.upsert(parsed);
+    if let Err(e) = lexicon::save(dir, &updated) {
+        display::print_err_line(&format!("[{world}] warning: could not save lexicon: {e:#}"));
+    }
 }
 
 /// Where an accepted frame appears, per the resolved display mode.
@@ -682,5 +745,243 @@ interval_mins = 1
             "nothing was billed, so nothing is logged"
         );
         assert!(stub.recorded().is_empty());
+    }
+
+    // ---- lexicon behaviour (add-world-memory, tasks 1.3 / 2.1) ----
+
+    fn blocks_reply(chronicle: &str, rows: &[&str], section: &[&str]) -> String {
+        let mut out = reply(chronicle, rows);
+        out.push_str("~~~blocks\n");
+        for line in section {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("~~~\n");
+        out
+    }
+
+    #[test]
+    fn frame_tick_registers_valid_blocks() {
+        let world = TestWorld::new("lexicon-register");
+        let cfg = test_config();
+        let stub = Stub::new(&blocks_reply(
+            "A doe appears.",
+            &["....T...."; 6],
+            &["doe — a roe deer at the treeline", "  (o.o)"],
+        ));
+        let report = tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+        assert_eq!(report.frame, Some(1));
+
+        let lex = crate::lexicon::load(&world.dir()).unwrap();
+        assert_eq!(lex.blocks.len(), 1);
+        assert_eq!(lex.blocks[0].name, "doe");
+        assert_eq!(lex.blocks[0].first_seen, 1);
+        assert_eq!(lex.blocks[0].stencil, vec!["(o.o)"]);
+    }
+
+    #[test]
+    fn malformed_blocks_are_skipped_but_valid_ones_kept() {
+        let world = TestWorld::new("lexicon-malformed");
+        let cfg = test_config();
+        let stub = Stub::new(&blocks_reply(
+            "Mixed bag.",
+            &["....T...."; 6],
+            &[
+                "the doe bounds across the clearing", // prose header: skipped
+                "doe — a roe deer",                   // valid
+            ],
+        ));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+
+        let lex = crate::lexicon::load(&world.dir()).unwrap();
+        assert_eq!(lex.blocks.len(), 1);
+        assert_eq!(lex.blocks[0].name, "doe");
+    }
+
+    #[test]
+    fn stand_still_leaves_the_lexicon_absent() {
+        let world = TestWorld::new("lexicon-stand-still");
+        let cfg = test_config();
+        seed_frame(&world, 1, "before", grid(20, 6, 'x'));
+        store::set_head(&world.dir(), 1).unwrap();
+        let stub = Stub::new(&blocks_reply(
+            "",
+            &[],
+            &["doe — never stored"], // never even reached: parse happens after frame
+        ));
+        // A prose-only body stands still regardless of the blocks section.
+        let report = tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+        assert!(report.stood_still);
+        assert!(!crate::lexicon::path(&world.dir()).exists());
+    }
+
+    #[test]
+    fn ordinary_prompt_carries_the_legend() {
+        let world = TestWorld::new("lexicon-legend");
+        let cfg = test_config();
+        seed_frame(&world, 1, "first", grid(20, 6, 'x'));
+        store::set_head(&world.dir(), 1).unwrap();
+        // Pre-seed a lexicon with one block.
+        let mut lex = crate::lexicon::Lexicon::default();
+        lex.upsert(crate::lexicon::parse_section(
+            &["doe — a roe deer at the treeline", "  (o.o)"],
+            1,
+        ));
+        crate::lexicon::save(&world.dir(), &lex).unwrap();
+
+        let stub = Stub::new(&reply("Quiet.", &["....T...."; 6]));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+
+        let (_, user) = &stub.recorded()[0];
+        assert!(user.contains("KNOWN SHAPES"));
+        assert!(user.contains("- doe — a roe deer at the treeline"));
+        assert!(user.contains("  (o.o)"));
+        assert!(user.contains("do not list them again"));
+    }
+
+    #[test]
+    fn empty_lexicon_and_genesis_add_no_legend() {
+        // Empty lexicon: no legend, but the bootstrap invitation is present.
+        let world = TestWorld::with_theme(
+            "lexicon-invite",
+            r#"
+system_prompt = "s"
+interval_mins = 1
+genesis = "draw the beginning"
+"#,
+        );
+        let cfg = test_config();
+        seed_frame(&world, 1, "first", grid(20, 6, 'x'));
+        store::set_head(&world.dir(), 1).unwrap();
+        let stub = Stub::new(&reply("Quiet.", &["....T...."; 6]));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+        let (_, user) = &stub.recorded()[0];
+        assert!(
+            !user.contains("KNOWN SHAPES (already part of the scene"),
+            "no lexicon, no legend"
+        );
+        assert!(
+            user.contains("SHAPE REGISTRY"),
+            "bootstrap invitation present"
+        );
+
+        // Genesis stays bare: neither legend nor invitation.
+        let world2 = TestWorld::new("lexicon-genesis");
+        let stub2 = Stub::new(&reply("Dawn.", &["....T...."; 6]));
+        tick_once_with(
+            world2.worlds_root(),
+            &world2.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub2,
+        )
+        .unwrap();
+        let (_, user2) = &stub2.recorded()[0];
+        assert!(
+            !user2.contains("KNOWN SHAPES (already part of the scene"),
+            "genesis has no legend"
+        );
+        assert!(
+            !user2.contains("SHAPE REGISTRY"),
+            "genesis carries no registration invitation"
+        );
+
+        // Genesis stays legend-free even if a lexicon file somehow exists.
+        let world3 = TestWorld::new("lexicon-genesis-preseeded");
+        let mut lex = crate::lexicon::Lexicon::default();
+        lex.upsert(crate::lexicon::parse_section(&["mill — the mill"], 0));
+        crate::lexicon::save(&world3.dir(), &lex).unwrap();
+        let stub3 = Stub::new(&reply("Dawn.", &["....T...."; 6]));
+        tick_once_with(
+            world3.worlds_root(),
+            &world3.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub3,
+        )
+        .unwrap();
+        let (_, user3) = &stub3.recorded()[0];
+        assert!(
+            !user3.contains("KNOWN SHAPES (already part of the scene"),
+            "genesis has no legend even with a lexicon file"
+        );
+    }
+
+    #[test]
+    fn standard_instruction_documents_the_blocks_protocol() {
+        let instruction = standard_instruction(20, 6);
+        assert!(instruction.contains("~~~blocks"));
+        assert!(instruction.contains("KNOWN SHAPES"));
+    }
+
+    // ---- chronicle window knob (add-world-memory, task 3.1) ----
+
+    #[test]
+    fn theme_window_widens_the_chronicle_ledger() {
+        let world = TestWorld::with_theme(
+            "lexicon-window",
+            r#"
+system_prompt = "s"
+interval_mins = 1
+chronicle_window = 3
+"#,
+        );
+        let cfg = test_config();
+        for n in 1..=5u32 {
+            seed_frame(&world, n, &format!("c{n}"), grid(20, 6, 'x'));
+        }
+        store::set_head(&world.dir(), 5).unwrap();
+
+        let stub = Stub::new(&reply("Next.", &["....T...."; 6]));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+
+        let (_, user) = &stub.recorded()[0];
+        assert!(user.contains("- c3") && user.contains("- c5"));
+        assert!(
+            !user.contains("- c1") && !user.contains("- c2"),
+            "3-entry window"
+        );
     }
 }

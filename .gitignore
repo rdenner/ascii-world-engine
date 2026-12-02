@@ -18,6 +18,7 @@ worlds/*/HEAD
 worlds/*/current.png
 worlds/*/chronicle.md
 worlds/*/usage.jsonl
+worlds/*/lexicon.toml
 
 # Scratch / exploration files
 *.rs.orig

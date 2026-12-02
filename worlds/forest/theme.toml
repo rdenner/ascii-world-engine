@@ -4,6 +4,7 @@
 # draws. The chronicle voice lives here in the prompt, never in engine code.
 
 interval_mins = 10
+chronicle_window = 10
 
 system_prompt = """
 You are painting a small temperate forest clearing beside a slow stream, seen from a slight

@@ -1,6 +1,10 @@
 # ASCII World Engine — example configuration.
 # Copy to config.toml (gitignored) and adjust. Never put a literal API key in here;
 # keys resolve from the environment via api_key_env.
+#
+# Theme-side knobs (per world, in worlds/<name>/theme.toml) include interval_mins,
+# palette, genesis, tick_instruction, and chronicle_window (recent chronicle entries
+# sent with each ordinary tick; default 5).
 
 [provider]
 # Any OpenAI-compatible /chat/completions endpoint.

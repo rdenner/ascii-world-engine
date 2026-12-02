@@ -6,6 +6,7 @@
 mod cli;
 mod config;
 mod display;
+mod lexicon;
 mod provider;
 mod render;
 mod sanitize;

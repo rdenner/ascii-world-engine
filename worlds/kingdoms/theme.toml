@@ -4,6 +4,7 @@
 # (world-themes: ship two proving themes). Drama is prompt wording, not engine logic.
 
 interval_mins = 30
+chronicle_window = 10
 
 system_prompt = """
 You are painting a small medieval kingdom seen from above — a walled town, fields, a river,

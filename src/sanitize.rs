@@ -64,6 +64,35 @@ pub fn sanitize(raw: &str, cols: usize, rows: usize) -> Option<SanitizedFrame> {
     })
 }
 
+/// Split a `~~~blocks` (or ` ```blocks `) fence off a raw reply: everything before the
+/// opener is the art body (chronicle + grid), the lines between opener and closer are the
+/// blocks section for the lexicon. The closer is a trimmed, tilde-only line (three or
+/// more); an unclosed fence runs to the end of the reply. Tilde grid art never collides
+/// with the opener, which requires the literal text `blocks` after the tildes.
+pub fn extract_blocks(raw: &str) -> (String, Vec<String>) {
+    let lines: Vec<&str> = raw.lines().collect();
+    let Some(open_idx) = lines.iter().position(|l| is_blocks_opener(l)) else {
+        return (raw.to_string(), Vec::new());
+    };
+    let art = lines[..open_idx].join("\n");
+    let blocks = lines[open_idx + 1..]
+        .iter()
+        .take_while(|l| !is_blocks_closer(l))
+        .map(|l| l.to_string())
+        .collect();
+    (art, blocks)
+}
+
+fn is_blocks_opener(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("~~~blocks") || trimmed.starts_with("```blocks")
+}
+
+fn is_blocks_closer(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= 3 && (trimmed.chars().all(|c| c == '~') || trimmed.chars().all(|c| c == '`'))
+}
+
 /// Remove code fences. With no fence present the lines pass through unchanged; with
 /// fences present only interior lines are used (dropping prose around the art).
 fn strip_fences(raw: &str) -> Vec<&str> {
@@ -238,5 +267,61 @@ mod tests {
         let frame = sanitize_ok(&format!("# wide\n{wide}"));
         assert_eq!(frame.grid[0].chars().count(), COLS);
         assert_eq!(frame.grid[0], "é".repeat(COLS));
+    }
+
+    // ---- blocks-fence extraction (add-world-memory, task 1.1) ----
+
+    #[test]
+    fn reply_without_blocks_fence_is_untouched() {
+        let raw = "# No fence.\n.~.\n";
+        let (art, blocks) = extract_blocks(raw);
+        assert_eq!(art, raw);
+        assert!(blocks.is_empty());
+    }
+
+    #[test]
+    fn blocks_fence_is_split_from_the_art_body() {
+        let raw = "# New shape.\n.~.\n~~~blocks\ndoe — a roe deer\n  (o.o)\n~~~\n";
+        let (art, blocks) = extract_blocks(raw);
+        assert_eq!(art, "# New shape.\n.~.");
+        assert_eq!(blocks, vec!["doe — a roe deer", "  (o.o)"]);
+        // The fence never reaches the grid.
+        let frame = sanitize(&art, COLS, ROWS).expect("art body sanitises");
+        assert_eq!(frame.grid[0], ".~.     ");
+        assert!(!frame.grid.iter().any(|l| l.contains("doe")));
+    }
+
+    #[test]
+    fn backtick_blocks_opener_is_accepted() {
+        let raw = "# Fenced flavour.\n.~.\n```blocks\nmill — stone mill\n```\n";
+        let (art, blocks) = extract_blocks(raw);
+        assert_eq!(art, "# Fenced flavour.\n.~.");
+        assert_eq!(blocks, vec!["mill — stone mill"]);
+    }
+
+    #[test]
+    fn unclosed_blocks_fence_runs_to_the_end() {
+        let raw = "# Unclosed blocks.\n.~.\n~~~blocks\nwren — a small bird\n  .v.\n";
+        let (art, blocks) = extract_blocks(raw);
+        assert_eq!(art, "# Unclosed blocks.\n.~.");
+        assert_eq!(blocks, vec!["wren — a small bird", "  .v."]);
+    }
+
+    #[test]
+    fn tilde_grid_art_is_never_swallowed() {
+        // A full-width tilde row (the water glyph) must stay art, not a closer or opener.
+        let water = "~".repeat(COLS);
+        let raw = format!("# Water.\n{water}\n{water}\n~~~blocks\ndoe — deer\n");
+        let (art, blocks) = extract_blocks(&raw);
+        assert!(art.contains(&water), "tilde art stays in the body: {art}");
+        assert_eq!(blocks, vec!["doe — deer"]);
+    }
+
+    #[test]
+    fn prose_after_the_closer_is_dropped() {
+        let raw = "# After.\n.~.\n~~~blocks\ndoe — deer\n~~~\nHope you like it!";
+        let (art, blocks) = extract_blocks(raw);
+        assert_eq!(art, "# After.\n.~.");
+        assert_eq!(blocks, vec!["doe — deer"]);
     }
 }

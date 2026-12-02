@@ -126,6 +126,10 @@ pub struct Theme {
     pub palette: HashMap<String, String>,
     #[serde(default)]
     pub genesis: Option<String>,
+    /// How many recent chronicle entries the ordinary tick prompt carries (the event
+    /// ledger). Defaults to the engine's window (5) when unset.
+    #[serde(default)]
+    pub chronicle_window: Option<u32>,
 }
 
 impl Theme {
