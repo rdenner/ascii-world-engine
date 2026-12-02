@@ -34,6 +34,7 @@ pub fn resolve_display_mode(
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub provider: ProviderCfg,
     pub render: RenderCfg,
@@ -54,6 +55,7 @@ impl Config {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderCfg {
     /// e.g. "https://api.inceptron.io/v1" or "http://localhost:11434/v1" (Ollama)
     pub base_url: String,
@@ -81,6 +83,7 @@ fn default_temperature() -> f32 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenderCfg {
     /// The grid is locked in the engine; defaults are the spec's 80x24.
     #[serde(default = "default_cols")]
@@ -105,6 +108,7 @@ fn default_font_size() -> f32 {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DisplayCfg {
     #[serde(default)]
     pub display: Option<DisplayMode>,
@@ -116,6 +120,7 @@ pub struct DisplayCfg {
 
 /// Per-world theme (worlds/<name>/theme.toml).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Theme {
     pub system_prompt: String,
     #[serde(default)]
@@ -316,6 +321,38 @@ bg = "#101410"
             DisplayMode::Both
         );
         assert_eq!(resolve_display_mode(None, None), DisplayMode::Terminal);
+    }
+
+    #[test]
+    fn unknown_config_keys_are_named_not_ignored() {
+        // A key under the wrong table (or a typo) would otherwise vanish silently —
+        // e.g. wallpaper_cmd under [render] meant the hook never ran with no explanation.
+        let raw = format!("{MINIMAL_CONFIG}\n[display]\nwallpaper_cm = \"false\"\n");
+        let (_dir, path) = write_config("unknown-key", &raw);
+        let err = Config::load(&path).expect_err("unknown key must be rejected");
+        let shown = format!("{err:#}");
+        assert!(
+            shown.contains("wallpaper_cm"),
+            "error must name the unknown key: {shown}"
+        );
+    }
+
+    #[test]
+    fn unknown_theme_keys_are_named_not_ignored() {
+        let dir = TempDir::new("unknown-theme-key");
+        let world = dir.path.join("w");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(
+            world.join("theme.toml"),
+            "system_prompt = \"s\"\ninterval_mins = 1\ncronicle_window = 10\n",
+        )
+        .unwrap();
+        let err = Theme::load(&world, "w").expect_err("unknown theme key must be rejected");
+        let shown = format!("{err:#}");
+        assert!(
+            shown.contains("cronicle_window"),
+            "error must name the unknown key: {shown}"
+        );
     }
 
     #[test]

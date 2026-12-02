@@ -27,6 +27,11 @@ const POLL_SLICE: Duration = Duration::from_millis(100);
 
 static TOO_SMALL_WARNED: AtomicBool = AtomicBool::new(false);
 
+/// True when the terminal cannot show the full grid plus the chronicle header line.
+fn terminal_too_small(term_cols: u16, term_rows: u16, cols: u32, rows: u32) -> bool {
+    u32::from(term_cols) < cols || u32::from(term_rows) < rows + 1
+}
+
 /// Colour one grid line with 24-bit SGR sequences: palette glyphs in their colour,
 /// unmapped glyphs in the default foreground. Shared shape with the PNG renderer.
 pub fn colorize_line(line: &str, palette: &HashMap<char, [u8; 3]>, fg: [u8; 3]) -> String {
@@ -46,15 +51,10 @@ pub fn draw_frame(world: &str, frame: &Frame, theme: &Theme, cfg: &Config) -> Re
         return Ok(());
     }
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((u16::MAX, u16::MAX));
-    if (u32::from(term_cols) < cfg.render.cols || u32::from(term_rows) < cfg.render.rows + 1)
-        && !TOO_SMALL_WARNED.swap(true, Ordering::Relaxed)
-    {
-        eprintln!(
-            "warning: terminal is {term_cols}x{term_rows}, smaller than the {}x{} grid \
-             plus header; the view may scroll or truncate",
-            cfg.render.cols, cfg.render.rows
-        );
-    }
+    // The once-per-process flag is consumed here, but the warning prints only after the
+    // draw below: printed first, the redraw erases it before anyone can read it.
+    let warn_too_small = terminal_too_small(term_cols, term_rows, cfg.render.cols, cfg.render.rows)
+        && !TOO_SMALL_WARNED.swap(true, Ordering::Relaxed);
 
     let palette = theme.palette_rgb()?;
     let fg = hex_to_rgb(&cfg.render.fg)?;
@@ -80,6 +80,13 @@ pub fn draw_frame(world: &str, frame: &Frame, theme: &Theme, cfg: &Config) -> Re
     )
     .context("writing the frame to the terminal")?;
     stdout().flush().ok();
+    if warn_too_small {
+        print_err_line(&format!(
+            "warning: terminal is {term_cols}x{term_rows}, smaller than the {}x{} grid \
+             plus header; the view may scroll or truncate",
+            cfg.render.cols, cfg.render.rows
+        ));
+    }
     Ok(())
 }
 
@@ -208,6 +215,19 @@ mod tests {
     fn empty_line_is_just_a_reset() {
         let palette = HashMap::new();
         assert_eq!(colorize_line("", &palette, [1, 2, 3]), "\x1b[0m");
+    }
+
+    #[test]
+    fn too_small_predicate_demands_grid_plus_header() {
+        // The 80x24 grid plus the chronicle header line needs 80 columns and 25 rows.
+        assert!(
+            !terminal_too_small(80, 25, 80, 24),
+            "exactly fitting passes"
+        );
+        assert!(!terminal_too_small(200, 60, 80, 24));
+        assert!(terminal_too_small(79, 40, 80, 24), "one column short");
+        assert!(terminal_too_small(80, 24, 80, 24), "the header line counts");
+        assert!(terminal_too_small(60, 15, 80, 24), "clearly too small");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::{hex_to_rgb, Config, DisplayCfg, Theme};
+use crate::display;
 use crate::store::Frame;
 
 /// Padding around the grid, in pixels.
@@ -122,14 +123,16 @@ pub fn set_wallpaper(display: &DisplayCfg, png: &Path) {
     let cmd = template.replace("{file}", &png.display().to_string());
     match Command::new("sh").arg("-c").arg(&cmd).status() {
         Ok(status) if status.success() => {}
-        Ok(status) => eprintln!(
+        // print_err_line, not eprintln!: in run's raw mode a bare \n staircases the
+        // text off-screen and the owner never sees why their wallpaper did not change.
+        Ok(status) => display::print_err_line(&format!(
             "warning: wallpaper command exited with {status}; the PNG remains saved and the \
              tick is unaffected"
-        ),
-        Err(e) => eprintln!(
+        )),
+        Err(e) => display::print_err_line(&format!(
             "warning: wallpaper command could not run: {e}; the PNG remains saved and the \
              tick is unaffected"
-        ),
+        )),
     }
 }
 
