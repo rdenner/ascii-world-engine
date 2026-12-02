@@ -84,7 +84,7 @@ impl ChatClient for Provider {
                 snippet(&text)
             )
         })?;
-        parse_completion(&value)
+        parse_completion(&value, &text)
     }
 }
 
@@ -133,11 +133,19 @@ pub fn request_body(cfg: &ProviderCfg, system: &str, user: &str) -> Value {
 }
 
 /// Extract `choices[0].message.content` and optional usage from a provider response.
-pub fn parse_completion(value: &Value) -> Result<Completion> {
+/// `raw` is the untouched body: a 2xx response without a message (transient upstream
+/// errors, truncation at `max_tokens`) quotes its snippet into the error so the
+/// failure is diagnosable from the log alone.
+pub fn parse_completion(value: &Value, raw: &str) -> Result<Completion> {
     let content = value
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
-        .context("provider response has no choices[0].message.content")?
+        .with_context(|| {
+            format!(
+                "provider response has no choices[0].message.content; body: {}",
+                snippet(raw)
+            )
+        })?
         .to_string();
     Ok(Completion {
         content,
@@ -281,7 +289,7 @@ mod tests {
             "choices": [ { "message": { "content": "# Hello\nworld" } } ],
             "usage": { "total_tokens": 4242 }
         });
-        let completion = parse_completion(&value).unwrap();
+        let completion = parse_completion(&value, "{}").unwrap();
         assert_eq!(completion.content, "# Hello\nworld");
         assert_eq!(
             completion.usage,
@@ -333,14 +341,20 @@ mod tests {
         assert_eq!(parse_usage(&value), None);
         assert_eq!(parse_usage(&json!({ "usage": {} })), None);
         let empty_no_content = json!({ "usage": { "prompt_tokens": 7 } });
-        let completion = parse_completion(&empty_no_content);
+        let completion = parse_completion(&empty_no_content, "{}");
         assert!(completion.is_err(), "usage alone does not make a response");
     }
 
     #[test]
-    fn parse_completion_reports_missing_content() {
-        let value = json!({ "choices": [] });
-        let err = parse_completion(&value).expect_err("missing content must fail");
-        assert!(format!("{err:#}").contains("choices[0].message.content"));
+    fn parse_completion_reports_missing_content_with_body_snippet() {
+        let raw = r#"{"id":"x","choices":[],"error":{"message":"upstream overloaded"}}"#;
+        let value: Value = serde_json::from_str(raw).unwrap();
+        let err = parse_completion(&value, raw).expect_err("missing content must fail");
+        let shown = format!("{err:#}");
+        assert!(shown.contains("choices[0].message.content"));
+        assert!(
+            shown.contains("upstream overloaded"),
+            "error must quote the body so 2xx-without-message stays diagnosable: {shown}"
+        );
     }
 }
