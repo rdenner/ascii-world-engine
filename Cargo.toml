@@ -1,0 +1,16 @@
+[package]
+name = "ascii-we"
+version = "0.1.0"
+edition = "2021"
+description = "ASCII World Engine: an evolving ASCII world driven by inference, in your terminal"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+crossterm = "0.29.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+fontdue = "0.9.5"

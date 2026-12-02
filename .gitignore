@@ -1,0 +1,22 @@
+# Rust
+/target
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+
+# Secrets & local config (config.example.toml is the committed reference)
+config.toml
+*.env
+.env*
+
+# World runtime state — theme.toml stays committed, everything else is data
+worlds/*/history/
+worlds/*/HEAD
+worlds/*/current.png
+worlds/*/chronicle.md
+
+# Scratch / exploration files
+*.rs.orig

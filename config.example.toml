@@ -1,0 +1,29 @@
+# ASCII World Engine — example configuration.
+# Copy to config.toml (gitignored) and adjust. Never put a literal API key in here;
+# keys resolve from the environment via api_key_env.
+
+[provider]
+# Any OpenAI-compatible /chat/completions endpoint.
+base_url = "https://api.inceptron.io/v1"
+model = "zai-org/GLM-5.3-Flash"
+# api_key = "never-do-this"            # inline keys are allowed by the engine but forbidden by repo rules
+api_key_env = "INCEPTRON_API_KEY"      # resolved at runtime; omit both for keyless local providers
+temperature = 0.9
+# Provider-specific knobs merged verbatim into the request body (never overwriting
+# model/messages/temperature):
+# payload_extra = { reasoning_effort = "low" }
+
+[render]
+cols = 80
+rows = 24
+font_path = "/System/Library/Fonts/Menlo.ttc"
+font_size = 14.0
+fg = "#c7c7c7"
+bg = "#101410"
+
+[display]
+# terminal (default) | wallpaper | both — overridable per command with --mode
+display = "terminal"
+# Shell template run after each successful tick in wallpaper/both mode; {file} becomes
+# the rendered PNG path. Failures never fail the tick.
+# wallpaper_cmd = "osascript -e 'tell application \"System Events\" to tell every desktop to set picture to POSIX file \"{file}\"'"
