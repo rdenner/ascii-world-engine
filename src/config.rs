@@ -68,6 +68,12 @@ pub struct ProviderCfg {
     /// e.g. reasoning_effort = "low"); never overwrites core fields.
     #[serde(default)]
     pub payload_extra: Option<Value>,
+    /// Reporting-only price metadata: USD per 1M tokens. Providers reprice often, so
+    /// prices live in config, never in code; they never affect requests or tick behaviour.
+    #[serde(default)]
+    pub cost_per_mtok_input: Option<f64>,
+    #[serde(default)]
+    pub cost_per_mtok_output: Option<f64>,
 }
 
 fn default_temperature() -> f32 {
@@ -209,6 +215,8 @@ bg = "#101410"
         assert_eq!(cfg.provider.api_key, None);
         assert_eq!(cfg.provider.api_key_env, None);
         assert_eq!(cfg.provider.payload_extra, None);
+        assert_eq!(cfg.provider.cost_per_mtok_input, None);
+        assert_eq!(cfg.provider.cost_per_mtok_output, None);
         assert_eq!(cfg.render.cols, 80);
         assert_eq!(cfg.render.rows, 24);
         assert_eq!(cfg.render.font_size, 14.0);
@@ -218,6 +226,25 @@ bg = "#101410"
             resolve_display_mode(cfg.display.display, None),
             DisplayMode::Terminal
         );
+    }
+
+    #[test]
+    fn price_knobs_parse_when_present() {
+        let (_dir, path) = write_config(
+            "prices",
+            "[provider]\n\
+             base_url = \"https://example.invalid/v1\"\n\
+             model = \"m\"\n\
+             cost_per_mtok_input = 0.16\n\
+             cost_per_mtok_output = 0.5\n\n\
+             [render]\n\
+             font_path = \"/System/Library/Fonts/Menlo.ttc\"\n\
+             fg = \"#c7c7c7\"\n\
+             bg = \"#101410\"\n",
+        );
+        let cfg = Config::load(&path).expect("config with prices parses");
+        assert_eq!(cfg.provider.cost_per_mtok_input, Some(0.16));
+        assert_eq!(cfg.provider.cost_per_mtok_output, Some(0.5));
     }
 
     #[test]

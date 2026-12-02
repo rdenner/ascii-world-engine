@@ -13,6 +13,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod tick;
+mod usage;
 
 use anyhow::{bail, Result};
 use clap::Parser;
@@ -43,6 +44,27 @@ fn run(cli: Cli) -> Result<()> {
                 "[{world}] HEAD moved to {to:06} — later frames are preserved and replayable; \
                  ticking now forks a new timeline from {to:06}"
             );
+            Ok(())
+        }
+        // cost reads the usage log only; like list/revert it does not need config.toml
+        Command::Cost { world } => {
+            let dir = store::world_dir(&worlds, &world);
+            if !dir.is_dir() {
+                bail!(
+                    "world \"{world}\" does not exist under {}",
+                    worlds.display()
+                );
+            }
+            let path = usage::log_path(&dir);
+            if !path.exists() {
+                println!(
+                    "[{world}] no usage recorded yet — each tick appends one line to {}",
+                    path.display()
+                );
+                return Ok(());
+            }
+            let summary = usage::summarize(&dir, usage::now_secs())?;
+            print!("{}", usage::format_summary(&world, &summary));
             Ok(())
         }
         Command::Tick { world } => {

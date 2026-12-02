@@ -69,4 +69,6 @@ pub enum Command {
         #[arg(long, default_value_t = 800)]
         delay_ms: u64,
     },
+    /// Summarise a world's recorded provider usage and cost (reads usage.jsonl only)
+    Cost { world: String },
 }

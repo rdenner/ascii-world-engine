@@ -15,11 +15,23 @@ use crate::config::ProviderCfg;
 /// models redrawing a full scene can exceed three minutes; ten is a safe ceiling.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Per-call token usage as reported by the provider. Every field is optional: providers
+/// differ in what they report (Ollama omits reasoning details; some report only a total).
+/// Reasoning tokens are part of `completion_tokens` per the OpenAI convention — they are
+/// broken out by the details object, never additive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
 #[derive(Debug)]
 pub struct Completion {
     pub content: String,
-    /// Total token count when the provider reports usage (logged per tick).
-    pub total_tokens: Option<u64>,
+    /// Usage when the provider reports any; `None` means no usage object at all.
+    pub usage: Option<Usage>,
 }
 
 /// Anything that can run a chat completion; the seam that lets tick tests stub the provider.
@@ -127,10 +139,37 @@ pub fn parse_completion(value: &Value) -> Result<Completion> {
         .and_then(Value::as_str)
         .context("provider response has no choices[0].message.content")?
         .to_string();
-    let total_tokens = value.pointer("/usage/total_tokens").and_then(Value::as_u64);
     Ok(Completion {
         content,
-        total_tokens,
+        usage: parse_usage(value),
+    })
+}
+
+/// Read the usage object leniently: each field optional, a total derived from the parts
+/// when the provider reports the split but no total, and `None` when nothing is reported.
+fn parse_usage(value: &Value) -> Option<Usage> {
+    let prompt = value
+        .pointer("/usage/prompt_tokens")
+        .and_then(Value::as_u64);
+    let completion = value
+        .pointer("/usage/completion_tokens")
+        .and_then(Value::as_u64);
+    let reasoning = value
+        .pointer("/usage/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64);
+    let total = value.pointer("/usage/total_tokens").and_then(Value::as_u64);
+    if prompt.is_none() && completion.is_none() && reasoning.is_none() && total.is_none() {
+        return None;
+    }
+    let total = total.or(match (prompt, completion) {
+        (Some(p), Some(c)) => Some(p + c),
+        _ => None,
+    });
+    Some(Usage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        reasoning_tokens: reasoning,
+        total_tokens: total,
     })
 }
 
@@ -157,6 +196,8 @@ mod tests {
             api_key_env: api_key_env.map(str::to_string),
             temperature: 0.7,
             payload_extra: None,
+            cost_per_mtok_input: None,
+            cost_per_mtok_output: None,
         }
     }
 
@@ -242,7 +283,58 @@ mod tests {
         });
         let completion = parse_completion(&value).unwrap();
         assert_eq!(completion.content, "# Hello\nworld");
-        assert_eq!(completion.total_tokens, Some(4242));
+        assert_eq!(
+            completion.usage,
+            Some(Usage {
+                prompt_tokens: None,
+                completion_tokens: None,
+                reasoning_tokens: None,
+                total_tokens: Some(4242),
+            })
+        );
+    }
+
+    #[test]
+    fn parse_usage_reads_the_full_split() {
+        let value = json!({
+            "choices": [ { "message": { "content": "x" } } ],
+            "usage": {
+                "prompt_tokens": 1016,
+                "completion_tokens": 4586,
+                "total_tokens": 5602,
+                "completion_tokens_details": { "reasoning_tokens": 3859 }
+            }
+        });
+        assert_eq!(
+            parse_usage(&value),
+            Some(Usage {
+                prompt_tokens: Some(1016),
+                completion_tokens: Some(4586),
+                reasoning_tokens: Some(3859),
+                total_tokens: Some(5602),
+            })
+        );
+    }
+
+    #[test]
+    fn parse_usage_derives_total_from_parts() {
+        let value = json!({
+            "choices": [ { "message": { "content": "x" } } ],
+            "usage": { "prompt_tokens": 100, "completion_tokens": 42 }
+        });
+        let usage = parse_usage(&value).expect("parts-only usage is captured");
+        assert_eq!(usage.total_tokens, Some(142));
+        assert_eq!(usage.reasoning_tokens, None);
+    }
+
+    #[test]
+    fn parse_usage_absent_object_is_none() {
+        let value = json!({ "choices": [ { "message": { "content": "x" } } ] });
+        assert_eq!(parse_usage(&value), None);
+        assert_eq!(parse_usage(&json!({ "usage": {} })), None);
+        let empty_no_content = json!({ "usage": { "prompt_tokens": 7 } });
+        let completion = parse_completion(&empty_no_content);
+        assert!(completion.is_err(), "usage alone does not make a response");
     }
 
     #[test]

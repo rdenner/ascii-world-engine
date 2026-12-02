@@ -11,7 +11,11 @@ api_key_env = "INCEPTRON_API_KEY"      # resolved at runtime; omit both for keyl
 temperature = 0.9
 # Provider-specific knobs merged verbatim into the request body (never overwriting
 # model/messages/temperature):
-# payload_extra = { reasoning_effort = "low" }
+# payload_extra = { reasoning_effort = "low", max_tokens = 8192 }
+# Reporting-only prices (USD per 1M tokens) used for cost reporting. Providers reprice
+# often — check their pricing page. Omit both to report tokens only.
+# cost_per_mtok_input = 0.16
+# cost_per_mtok_output = 0.50
 
 [render]
 cols = 80

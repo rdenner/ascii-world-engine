@@ -150,6 +150,8 @@ mod tests {
                 api_key_env: None,
                 temperature: 0.5,
                 payload_extra: None,
+                cost_per_mtok_input: None,
+                cost_per_mtok_output: None,
             },
             render: RenderCfg {
                 cols: 10,

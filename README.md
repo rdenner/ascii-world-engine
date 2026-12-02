@@ -43,6 +43,9 @@ cargo run -- tick forest              # ordinary tick: advances from the previou
 cargo run -- show forest              # render HEAD to worlds/forest/current.png
 ```
 
+Keep `payload_extra = { reasoning_effort = "low" }` set: reasoning models otherwise burn
+~43k invisible tokens (~6 min) checking the exact-grid alignment before answering.
+
 ## Quickstart: Ollama (local, keyless)
 
 ```toml
@@ -78,6 +81,23 @@ fail fast with a clear message if `config.toml` is missing or unparsable.
 | `revert <world> --to N` | Moves HEAD to frame N (must exist). Later frames stay on disk and replayable. |
 | `show <world> [--frame N] [--wallpaper <bool>]` | Renders a frame (default: HEAD) to `current.png` without ticking; HEAD untouched. |
 | `play <world> [--from N] [--to M] [--delay-ms D]` | Terminal flipbook over existing frames N..M with chronicle headers. |
+| `cost <world>` | Summarise recorded provider usage: last 24h and all time — calls, tokens, cost, average per frame. Reads `usage.jsonl` only; no config needed. |
+
+### Cost visibility
+
+Every completed provider call appends one line to `worlds/<name>/usage.jsonl` (gitignored):
+timestamp, outcome (`frame` / `stood-still` / `error`), frame number, the token split
+(input / output / reasoning), and the computed cost when prices are configured. Stand-still
+ticks bill too, so they are logged. Each tick prints the same split on its usage line:
+
+```
+[forest] usage: 1215 in / 774 out (48 reasoning) — $0.0006
+```
+
+```bash
+cargo run -- cost forest               # last 24h + all-time totals, $/frame average
+jq -r '.ts | todate' worlds/forest/usage.jsonl   # timestamps are epoch seconds
+```
 
 ### Time travel and forks
 
@@ -99,6 +119,8 @@ api_key_env = "INCEPTRON_API_KEY" # resolved at runtime; omit both for keyless l
 temperature = 0.9                 # default
 # payload_extra = { reasoning_effort = "low" }  # merged verbatim into the request body;
                                                 # never overwrites model/messages/temperature
+# cost_per_mtok_input  = 0.16    # reporting-only prices, USD per 1M tokens (reprices often)
+# cost_per_mtok_output = 0.50    # omit both to report tokens only, no dollars
 
 [render]
 cols      = 80                    # grid is locked in the engine (default 80x24)

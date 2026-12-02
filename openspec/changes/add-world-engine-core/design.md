@@ -78,8 +78,13 @@ dependency set.
 
 ## Open Questions
 
-- Which `payload_extra` knobs Inceptron actually needs (e.g. `reasoning_effort`) — resolved
-  empirically during task 2.2's manual provider tests, not blocking.
+- ~~Which `payload_extra` knobs Inceptron actually needs (e.g. `reasoning_effort`)~~ —
+  **resolved empirically (2026-12-02, task 2.2 follow-up):** with no knob the server default
+  reasons ~43k tokens on exact-grid prompts (~6 min per tick, 44,209 total tokens); with
+  `reasoning_effort = "low"` the same prompt returns a correct chronicle + 24x80 grid in
+  27 s (5,617 tokens); `medium` exceeded 420 s. Decision: engine configs pin
+  `payload_extra = { reasoning_effort = "low", max_tokens = 4096 }` — the token cap is
+  insurance against relapses, mirroring the Ollama `max_tokens` finding.
 
 ## Findings (task 2.2 manual provider tests, 2026-12-02)
 

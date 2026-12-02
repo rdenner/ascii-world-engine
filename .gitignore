@@ -17,6 +17,7 @@ worlds/*/history/
 worlds/*/HEAD
 worlds/*/current.png
 worlds/*/chronicle.md
+worlds/*/usage.jsonl
 
 # Scratch / exploration files
 *.rs.orig

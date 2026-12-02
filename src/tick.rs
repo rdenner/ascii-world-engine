@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crate::config::{Config, DisplayMode, Theme};
 use crate::display::{self, TermGuard};
-use crate::provider::{ChatClient, Provider};
-use crate::{render, sanitize, store};
+use crate::provider::{ChatClient, Provider, Usage};
+use crate::{render, sanitize, store, usage};
 
 /// Outcome of one tick. The CLI prints its effects directly; the fields are consumed
 /// by the stubbed-provider tests (task 4.1) and by future changes reading tick results.
@@ -18,7 +18,7 @@ pub struct TickReport {
     pub frame: Option<u32>,
     pub chronicle: Option<String>,
     pub stood_still: bool,
-    pub total_tokens: Option<u64>,
+    pub usage: Option<Usage>,
 }
 
 /// The engine's standard reply contract, sent with every request. Reflects the
@@ -59,21 +59,40 @@ pub fn tick_once_with(
     let (system, user) = compose_request(&dir, &theme, head, cols, rows)
         .with_context(|| format!("preparing the tick for world \"{world}\""))?;
 
-    let completion = client.chat(&system, &user)?;
-    if let Some(tokens) = completion.total_tokens {
-        display::print_line(&format!("[{world}] provider usage: {tokens} tokens"));
-    }
+    let completion = match client.chat(&system, &user) {
+        Ok(completion) => {
+            let cost = usage::cost_usd(
+                completion.usage.as_ref().unwrap_or(&Usage::default()),
+                cfg.provider.cost_per_mtok_input,
+                cfg.provider.cost_per_mtok_output,
+            );
+            // Enriched usage line replaces the bare token total (spec: cost-reporting).
+            if let Some(line) = usage::format_usage_line(world, completion.usage.as_ref(), cost) {
+                display::print_line(&line);
+            }
+            completion
+        }
+        Err(e) => {
+            // The call failed but may still have billed server-side; record it.
+            log_usage(
+                &dir,
+                usage::UsageRecord::error(usage::now_secs(), &format!("{e:#}")),
+            );
+            return Err(e);
+        }
+    };
 
     let Some(sanitized) = sanitize::sanitize(&completion.content, cols as usize, rows as usize)
     else {
         display::print_line(&format!(
             "[{world}] the world stood still: unusable model output, frame {head:06} kept"
         ));
+        log_call(&dir, cfg, "stood-still", None, completion.usage.as_ref());
         return Ok(TickReport {
             frame: None,
             chronicle: None,
             stood_still: true,
-            total_tokens: completion.total_tokens,
+            usage: completion.usage,
         });
     };
 
@@ -83,12 +102,43 @@ pub fn tick_once_with(
     let frame = store::load_frame(&dir, n)?;
     show_frame(&dir, world, &frame, &theme, cfg, mode)?;
 
+    log_call(&dir, cfg, "frame", Some(n), completion.usage.as_ref());
+
     Ok(TickReport {
         frame: Some(n),
         chronicle: Some(sanitized.chronicle),
         stood_still: false,
-        total_tokens: completion.total_tokens,
+        usage: completion.usage,
     })
+}
+
+/// Append one usage record. The log is observational: a failure to write it warns and
+/// carries on rather than failing a tick that already succeeded at the provider.
+fn log_usage(dir: &Path, record: usage::UsageRecord) {
+    if let Err(e) = usage::append(dir, &record) {
+        display::print_err_line(&format!("warning: could not write usage log: {e:#}"));
+    }
+}
+
+/// Record a completed (billed) call with its computed cost, if prices are configured.
+fn log_call(
+    dir: &Path,
+    cfg: &Config,
+    outcome: &str,
+    frame: Option<u32>,
+    usage_split: Option<&Usage>,
+) {
+    let cost = usage_split.and_then(|u| {
+        usage::cost_usd(
+            u,
+            cfg.provider.cost_per_mtok_input,
+            cfg.provider.cost_per_mtok_output,
+        )
+    });
+    log_usage(
+        dir,
+        usage::UsageRecord::call(usage::now_secs(), outcome, frame, usage_split, cost),
+    );
 }
 
 /// Build the (system, user) message pair: genesis when the world is empty, otherwise the
@@ -192,6 +242,7 @@ mod tests {
     use crate::config::{DisplayCfg, ProviderCfg, RenderCfg};
     use crate::provider::Completion;
     use crate::testing::TestWorld;
+    use crate::usage::UsageRecord;
     use std::sync::Mutex;
 
     fn test_config() -> Config {
@@ -203,6 +254,8 @@ mod tests {
                 api_key_env: None,
                 temperature: 0.5,
                 payload_extra: None,
+                cost_per_mtok_input: Some(0.16),
+                cost_per_mtok_output: Some(0.45),
             },
             render: RenderCfg {
                 cols: 20,
@@ -257,7 +310,12 @@ mod tests {
                 .push((system.to_string(), user.to_string()));
             Ok(Completion {
                 content: self.content.clone(),
-                total_tokens: Some(42),
+                usage: Some(crate::provider::Usage {
+                    prompt_tokens: Some(100),
+                    completion_tokens: Some(200),
+                    reasoning_tokens: Some(50),
+                    total_tokens: Some(300),
+                }),
             })
         }
     }
@@ -290,7 +348,8 @@ mod tests {
 
         assert_eq!(report.frame, Some(1));
         assert!(!report.stood_still);
-        assert_eq!(report.total_tokens, Some(42));
+        let report_usage = report.usage.expect("stub reports usage");
+        assert_eq!(report_usage.total_tokens, Some(300));
 
         let frame = store::load_frame(&world.dir(), 1).unwrap();
         assert_eq!(frame.chronicle.as_deref(), Some("The forest wakes."));
@@ -434,7 +493,7 @@ interval_mins = 1
             fn chat(&self, _system: &str, _user: &str) -> Result<Completion> {
                 Ok(Completion {
                     content: String::new(),
-                    total_tokens: None,
+                    usage: None,
                 })
             }
         }
@@ -504,5 +563,124 @@ interval_mins = 1
         let err = tick_once_with(&root.path, "nowhere", &cfg, DisplayMode::Terminal, &stub)
             .expect_err("missing world must fail");
         assert!(format!("{err:#}").contains("nowhere"));
+    }
+
+    // ---- usage log behaviour (add-cost-reporting, task 2.1) ----
+
+    fn read_log(world: &TestWorld) -> Vec<UsageRecord> {
+        let path = crate::usage::log_path(&world.dir());
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| panic!("usage log at {}", path.display()));
+        text.lines()
+            .map(|l| serde_json::from_str(l).expect("valid JSONL line"))
+            .collect()
+    }
+
+    #[test]
+    fn frame_tick_logs_a_costed_record() {
+        let world = TestWorld::new("usage-frame");
+        let cfg = test_config();
+        let stub = Stub::new(&reply("Growth.", &["....T...."; 6]));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+
+        let records = read_log(&world);
+        assert_eq!(records.len(), 1, "exactly one line per completed call");
+        assert_eq!(records[0].outcome, "frame");
+        assert_eq!(records[0].frame, Some(1));
+        let tokens = records[0].tokens.as_ref().expect("stub reports usage");
+        assert_eq!(tokens.prompt, Some(100));
+        assert_eq!(tokens.completion, Some(200));
+        assert_eq!(tokens.reasoning, Some(50));
+        // cost = 100/1M*0.16 + 200/1M*0.45
+        let cost = records[0].cost_usd.expect("prices configured");
+        assert!((cost - (100.0 / 1e6 * 0.16 + 200.0 / 1e6 * 0.45)).abs() < 1e-12);
+        assert!(records[0].error.is_none());
+    }
+
+    #[test]
+    fn stand_still_logs_the_billed_call() {
+        let world = TestWorld::new("usage-stand-still");
+        let cfg = test_config();
+        seed_frame(&world, 1, "before", grid(20, 6, 'x'));
+        store::set_head(&world.dir(), 1).unwrap();
+        let stub = Stub::new("prose only, no grid");
+        let report = tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .unwrap();
+        assert!(report.stood_still);
+
+        let records = read_log(&world);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].outcome, "stood-still");
+        assert_eq!(records[0].frame, None, "no frame was written");
+        assert!(records[0].tokens.is_some(), "the provider billed this call");
+    }
+
+    #[test]
+    fn provider_error_logs_without_usage() {
+        let world = TestWorld::new("usage-error");
+        let cfg = test_config();
+        struct FailingClient;
+        impl ChatClient for FailingClient {
+            fn chat(&self, _system: &str, _user: &str) -> Result<Completion> {
+                Err(anyhow::anyhow!("provider returned 503 Service Unavailable"))
+            }
+        }
+        let err = tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &FailingClient,
+        )
+        .expect_err("provider errors propagate");
+
+        let records = read_log(&world);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].outcome, "error");
+        assert_eq!(records[0].tokens, None, "no usage on a failed call");
+        assert_eq!(records[0].cost_usd, None);
+        assert!(
+            records[0].error.as_deref().unwrap().contains("503"),
+            "error message preserved: {:?}",
+            records[0].error
+        );
+        let _ = err;
+    }
+
+    #[test]
+    fn pre_provider_refusal_logs_nothing() {
+        let world = TestWorld::new("usage-refusal");
+        let cfg = test_config();
+        seed_frame(&world, 5, "old", grid(20, 6, 'x'));
+        seed_frame(&world, 6, "future", grid(20, 6, 'x'));
+        store::set_head(&world.dir(), 5).unwrap();
+        let stub = Stub::new(&reply("never called", &["."; 6]));
+        tick_once_with(
+            world.worlds_root(),
+            &world.name,
+            &cfg,
+            DisplayMode::Terminal,
+            &stub,
+        )
+        .expect_err("fork collision refuses");
+
+        assert!(
+            !crate::usage::log_path(&world.dir()).exists(),
+            "nothing was billed, so nothing is logged"
+        );
+        assert!(stub.recorded().is_empty());
     }
 }
