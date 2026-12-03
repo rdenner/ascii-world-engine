@@ -38,7 +38,7 @@
 ## 5. Terminal display
 - [ ] 5.1 Implement crossterm clear-and-redraw live view (chronicle header + coloured grid),
       too-small-terminal warning once. Verified by: manual `run` in a small terminal window.
-- [x] 5.2 Implement palette→ANSI 24-bit mapping shared with PNG rendering. Verified by:
+- [x] 5.2 Implement palette→ANSI 24-bit mapping. Verified by:
       unit test mapping a palette entry + fallback for unmapped glyphs.
 - [x] 5.3 Handle non-TTY stdout gracefully (skip display, keep ticking). Verified by:
       piping `run` output — ticks proceed with no escape-sequence output.
@@ -47,30 +47,21 @@
 - [x] 5.5 Implement `play` flipbook on the same display code path. Verified by: manual
       `play --from 1 --to 5` over generated frames.
 
-## 6. Rendering (PNG/wallpaper)
-- [x] 6.1 Implement PNG renderer (fontdue + image), palette blending with alpha, cell metrics
-      from advance of 'M'. Verified by: rendering a known frame and inspecting the PNG.
-- [ ] 6.2 Implement display-mode plumbing (terminal | wallpaper | both) and the wallpaper
-      hook ({file} substitution, failure never fails the tick). Verified by: unit test for
-      mode resolution + manual wallpaper run.
-- [x] 6.3 Implement `show` verb incl. --frame/--wallpaper overrides; HEAD untouched.
-      Verified by: `show kingdoms --frame 20 --wallpaper false` leaves HEAD unchanged.
-- [ ] 6.4 Verify rendered PNG legibility on retina displays (try 13–16pt Menlo).
-      Verified by: owner eyeballs the wallpaper.
+## 6. Rendering (PNG/wallpaper) — REMOVED 2026-12-03
+- [x] 6.1–6.4 Superseded by owner decision 2026-12-03 (design.md decision 7): the engine is
+      a pure terminal application. PNG rendering, display modes, the wallpaper hook, and the
+      `show` verb were removed before completion; `fontdue`/`image` left the dependency set.
+      Verified by: `cargo test` green after the removal; stale `current.png` files deleted.
 
 ## 7. CLI polish
-- [x] 7.1 Implement `list`; consistent error reporting; --mode overrides on viewing verbs.
-      Verified by: manual runs incl. `run forest --mode terminal` while config sets `both`.
-- [ ] 7.2 Write README: config reference, display modes, Inceptron + Ollama quickstarts,
-      launchd plist template for wallpaper mode. Verified by: fresh-clone walkthrough of the
-      Inceptron quickstart.
+- [x] 7.1 Implement `list` and consistent error reporting. Verified by: manual runs.
+- [ ] 7.2 Write README: config reference, terminal-view behaviour, Inceptron + Ollama
+      quickstarts. Verified by: fresh-clone walkthrough of the Inceptron quickstart.
 
 ## 8. Validation
 - [x] 8.1 `openspec validate add-world-engine-core --strict` passes. Verified by: command
       exits 0.
 - [ ] 8.2 Terminal acceptance: run forest 10 minutes in a visible terminal; confirm in-place
       redraw, colours, clean Ctrl-C. Verified by: owner observes the session.
-- [ ] 8.3 Wallpaper acceptance: run kingdoms in wallpaper mode under launchd; confirm PNG
-      updates and desktop follows. Verified by: owner observes the desktop.
-- [x] 8.4 Time-travel acceptance: revert to frame 3, resume, replay both timelines.
+- [x] 8.3 Time-travel acceptance: revert to frame 3, resume, replay both timelines.
       Verified by: `revert`/`tick`/`play` session transcript; fork guard refusal demonstrated.

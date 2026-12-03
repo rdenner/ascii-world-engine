@@ -1,13 +1,13 @@
 # ASCII World Engine
 
-An evolving ASCII world driven by inference, living in your terminal — with an optional life as
-your macOS desktop wallpaper — backed by immutable history and time travel.
+An evolving ASCII world driven by inference, living in your terminal — backed by immutable
+history and time travel.
 
 `ascii-we` grows small ASCII worlds (a forest, kingdoms) by asking a cheap LLM to redraw the
 scene every N minutes. Each tick produces one immutable *frame*: a one-line chronicle entry plus
-an exact 80×24 grid. Frames display live in the terminal (cmatrix-style, ANSI colours) and may
-optionally be rendered to PNG and set as the desktop wallpaper. Time travel is trivial and
-non-destructive: revert to any past frame, replay any span, or fork alternate timelines.
+an exact 80×24 grid. Frames display live in the terminal (cmatrix-style, ANSI colours). Time
+travel is trivial and non-destructive: revert to any past frame, replay any span, or fork
+alternate timelines.
 
 - Specs, requirements and decisions: [`openspec/`](openspec/) (see
   [`openspec/project.md`](openspec/project.md)); hard constraints for agents in
@@ -40,7 +40,6 @@ api_key_env = "INCEPTRON_API_KEY"
 export INCEPTRON_API_KEY=...          # from your Inceptron account; never committed
 cargo run -- tick forest              # genesis: frame 000001 from the theme's genesis prompt
 cargo run -- tick forest              # ordinary tick: advances from the previous frame
-cargo run -- show forest              # render HEAD to worlds/forest/current.png
 ```
 
 Keep `payload_extra = { reasoning_effort = "low" }` set: reasoning models otherwise burn
@@ -68,10 +67,9 @@ those ticks (no frame written, exit 0) instead of corrupting the world.
 
 ## CLI
 
-All verbs accept `--config <path>` (default `./config.toml`) and, on viewing verbs,
-`--mode <terminal|wallpaper|both>` which overrides the configured display mode for that
-invocation. Worlds live under `worlds/<name>/`; verbs that need the provider or renderer
-fail fast with a clear message if `config.toml` is missing or unparsable.
+All verbs accept `--config <path>` (default `./config.toml`). Worlds live under
+`worlds/<name>/`; verbs that need the provider fail fast with a clear message if `config.toml`
+is missing or unparsable.
 
 | Verb | What it does |
 |---|---|
@@ -79,7 +77,6 @@ fail fast with a clear message if `config.toml` is missing or unparsable.
 | `run <world>` | Ticks forever at the theme's `interval_mins`; failed ticks are logged and the loop continues; Ctrl-C exits cleanly. |
 | `list` | Every directory under `worlds/` with its current HEAD frame number. |
 | `revert <world> --to N` | Moves HEAD to frame N (must exist). Later frames stay on disk and replayable. |
-| `show <world> [--frame N] [--wallpaper <bool>]` | Renders a frame (default: HEAD) to `current.png` without ticking; HEAD untouched. |
 | `play <world> [--from N] [--to M] [--delay-ms D]` | Terminal flipbook over existing frames N..M with chronicle headers. |
 | `cost <world>` | Summarise recorded provider usage: last 24h and all time — calls, tokens, cost, average per frame. Reads `usage.jsonl` only; no config needed. |
 
@@ -139,35 +136,21 @@ temperature = 0.9                 # default
 # cost_per_mtok_output = 0.50    # omit both to report tokens only, no dollars
 
 [render]
-cols      = 80                    # grid is locked in the engine (default 80x24)
-rows      = 24
-font_path = "/System/Library/Fonts/Menlo.ttc"
-font_size = 14.0                  # PNG cell width comes from the font's advance of 'M'
-fg        = "#c7c7c7"             # default glyph colour (terminal + PNG)
-bg        = "#101410"             # PNG background
-
-[display]
-display = "terminal"              # terminal (default) | wallpaper | both
-# wallpaper_cmd = "osascript -e 'tell application \"System Events\" to tell every desktop to set picture to POSIX file \"{file}\"'"
+cols = 80                         # grid is locked in the engine (default 80x24)
+rows = 24
+fg   = "#c7c7c7"                  # default glyph colour for unmapped glyphs (terminal view)
 ```
 
 - `payload_extra` keys are provider-specific knobs merged into the JSON body verbatim; core
   fields always win.
-- `wallpaper_cmd` is a shell template; `{file}` is replaced with the rendered PNG path. Its
-  failure is a warning — the tick still succeeds and the PNG remains saved.
 - Request timeout is a fixed 600 s so a hung provider cannot stall `run` forever.
 
-### Display modes
+### Terminal view
 
-| Mode | Behaviour after an accepted tick |
-|---|---|
-| `terminal` (default) | Clear-and-redraw live view: chronicle header + coloured grid, 24-bit ANSI. No PNG, no wallpaper. |
-| `wallpaper` | No terminal view; renders `current.png` and runs `wallpaper_cmd`. |
-| `both` | Terminal view **and** PNG + wallpaper. |
-
-When stdout is not a TTY (launchd, pipes) the terminal view is skipped silently; ticking,
-frame storage, and PNG rendering are unaffected. A terminal smaller than the grid warns once
-on stderr and renders anyway.
+After an accepted tick the engine clears the visible area and redraws the frame: chronicle
+header + coloured grid, 24-bit ANSI. When stdout is not a TTY (launchd, pipes) the terminal
+view is skipped silently; ticking and frame storage are unaffected. A terminal smaller than
+the grid warns once on stderr and renders anyway.
 
 ## World themes (`worlds/<name>/theme.toml`, committed)
 
@@ -176,51 +159,12 @@ interval_mins   = 10              # pacing knob the engine reads
 system_prompt   = """..."""       # the place, palette glyphs, chronicle voice
 tick_instruction = """..."""      # optional tone/event-cadence bias
 genesis         = """..."""       # first-frame prompt (required to start a world)
-palette         = { "T" = "#2d6a4f", "~" = "#4a90d9" }  # glyph -> colour, terminal + PNG
+palette         = { "T" = "#2d6a4f", "~" = "#4a90d9" }  # glyph -> colour, terminal view
 ```
 
 Frame files are `worlds/<name>/history/NNNNNN.txt` (line 1: `#` chronicle; rest: the grid) and
-are **immutable** — no command modifies or deletes them. `HEAD`, `history/` and `current.png`
-are gitignored runtime state; back a world up with plain `cp -r`.
-
-## Wallpaper mode under launchd
-
-Save as `~/Library/LaunchAgents/io.ascii-we.wallpaper.plist` (adjust paths; `INCEPTRON_API_KEY`
-goes in the environment or an `EnvironmentVariables` dict — never in the repo):
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-  <dict>
-    <key>Label</key><string>io.ascii-we.wallpaper</string>
-    <key>ProgramArguments</key>
-    <array>
-      <string>/usr/local/bin/ascii-we</string>
-      <string>--config</string>
-      <string>/Users/you/ascii-world-engine/config.toml</string>
-      <string>run</string>
-      <string>kingdoms</string>
-      <string>--mode</string>
-      <string>wallpaper</string>
-    </array>
-    <key>WorkingDirectory</key><string>/Users/you/ascii-world-engine</string>
-    <key>EnvironmentVariables</key>
-    <dict><key>INCEPTRON_API_KEY</key><string>YOUR_KEY</string></dict>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>/tmp/ascii-we.out.log</string>
-    <key>StandardErrorPath</key><string>/tmp/ascii-we.err.log</string>
-  </dict>
-</plist>
-```
-
-```bash
-launchctl load ~/Library/LaunchAgents/io.ascii-we.wallpaper.plist
-```
-
-`WorkingDirectory` matters: worlds resolve relative to it. Without a TTY the terminal view is
-skipped and only the wallpaper updates.
+are **immutable** — no command modifies or deletes them. `HEAD` and `history/` are gitignored
+runtime state; back a world up with plain `cp -r`.
 
 ## Development
 

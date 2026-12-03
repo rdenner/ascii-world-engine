@@ -7,17 +7,17 @@ These instructions apply to files below `worlds/`.
 - `worlds/<name>/theme.toml` is code: committed, reviewed, shipped with the repo. The shipped
   themes (`forest`, `kingdoms`) are spec requirements — change them only through an OpenSpec
   change (e.g. `add-aquarium-theme` for a new world).
-- `HEAD`, `history/`, `current.png` are runtime data: gitignored, never committed, never
-  hand-edited. A world is backed up with plain `cp -r`.
+- `HEAD` and `history/` are runtime data: gitignored, never committed, never hand-edited. A
+  world is backed up with plain `cp -r`.
 
 ## Theme authoring
 
 - `theme.toml` is the model-as-artist contract: `system_prompt` sets the place, palette, and
   calm pacing; `tick_instruction` (optional) biases tone and event cadence; `genesis` starts
   the world. Chronicle voice lives in the prompt, never in engine code.
-- `palette` maps single characters to hex colours and is shared by the terminal view and the
-  PNG renderer — keep glyphs ASCII and stable; the grid is exactly 80×24 and the engine pads
-  or truncates whatever the model draws.
+- `palette` maps single characters to hex colours for the terminal view — keep glyphs ASCII
+  and stable; the grid is exactly 80×24 and the engine pads or truncates whatever the model
+  draws.
 - `interval_mins` is the only pacing knob the engine reads. Drama is prompt wording, not engine
   logic (until `add-drama-director`).
 

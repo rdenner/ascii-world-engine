@@ -6,8 +6,9 @@ context: |
   ASCII World Engine (binary ascii-we): a Rust CLI that evolves 80x24 ASCII worlds by asking an
   OpenAI-compatible chat endpoint to redraw the scene every N minutes. Each tick produces one
   immutable frame (a "# ..." chronicle line plus an exact grid); history is append-only;
-  revert/replay/fork are first-class. The terminal clear-and-redraw view is the default display;
-  PNG rendering + macOS wallpaper (osascript) is optional output. Greenfield, macOS primary.
+  revert/replay/fork are first-class. The terminal clear-and-redraw view is the only display —
+  a pure terminal application (owner decision 2026-12-03: PNG rendering and wallpaper output
+  removed). Greenfield, macOS primary.
 
   Hard constraints (never violate, never re-open without asking the owner):
   - Rust, single blocking binary, blocking HTTP (reqwest blocking). No async runtime, no tokio.
@@ -21,14 +22,15 @@ context: |
     (owner decision 2026-12-02) — see design.md of add-world-engine-core.
   - Wire format: OpenAI Chat Completions JSON only — no provider SDKs. Provider config:
     base_url/model/api_key(_env)/temperature/payload_extra.
-  - Display modes: terminal (default) | wallpaper | both — config-level, overridable per command.
+  - Terminal-only display: live clear-and-redraw view after each accepted tick; no PNG
+    rendering, no wallpaper output, no --mode override (owner decision 2026-12-03 removed
+    the wallpaper/PNG pipeline).
   - Non-goals: structured world state, per-frame smooth animation, full TUI framework,
-    interactivity, Windows/Linux animated wallpapers.
+    interactivity.
   - Never commit credentials. INCEPTron-style keys resolve from the environment (api_key_env);
     config.toml is gitignored, config.example.toml is committed.
   - Ask the owner before adding any crate outside the agreed set (reqwest blocking, serde/
-    serde_json/toml, clap, crossterm, fontdue, image, anyhow) and before deciding any item
-    marked OPEN.
+    serde_json/toml, clap, crossterm, anyhow) and before deciding any item marked OPEN.
   - Verify crate versions and APIs against crates.io/docs.rs at implementation time, not memory.
 
 rules:

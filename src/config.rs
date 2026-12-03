@@ -5,41 +5,17 @@
 //! surface the serde/toml message (which names the missing field or offending value).
 
 use anyhow::{bail, Context, Result};
-use clap::ValueEnum;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-/// Where accepted frames appear. Config-level, overridable per invocation with `--mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum DisplayMode {
-    /// Live clear-and-redraw terminal view (default)
-    #[default]
-    Terminal,
-    /// PNG render + wallpaper hook, no terminal view
-    Wallpaper,
-    /// Both terminal view and PNG/wallpaper
-    Both,
-}
-
-/// Per-invocation `--mode` wins over config; otherwise the configured mode; else terminal.
-pub fn resolve_display_mode(
-    configured: Option<DisplayMode>,
-    invocation: Option<DisplayMode>,
-) -> DisplayMode {
-    invocation.or(configured).unwrap_or(DisplayMode::Terminal)
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub provider: ProviderCfg,
     pub render: RenderCfg,
-    #[serde(default)]
-    pub display: DisplayCfg,
 }
 
 impl Config {
@@ -90,11 +66,8 @@ pub struct RenderCfg {
     pub cols: u32,
     #[serde(default = "default_rows")]
     pub rows: u32,
-    pub font_path: String,
-    #[serde(default = "default_font_size")]
-    pub font_size: f32,
+    /// Default glyph colour (terminal view) for glyphs the theme palette does not map.
     pub fg: String,
-    pub bg: String,
 }
 
 fn default_cols() -> u32 {
@@ -102,20 +75,6 @@ fn default_cols() -> u32 {
 }
 fn default_rows() -> u32 {
     24
-}
-fn default_font_size() -> f32 {
-    14.0
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DisplayCfg {
-    #[serde(default)]
-    pub display: Option<DisplayMode>,
-    /// Shell command run after each successful tick in wallpaper/both modes;
-    /// "{file}" is replaced with the rendered PNG path. Failures never fail the tick.
-    #[serde(default)]
-    pub wallpaper_cmd: Option<String>,
 }
 
 /// Per-world theme (worlds/<name>/theme.toml).
@@ -126,7 +85,7 @@ pub struct Theme {
     #[serde(default)]
     pub tick_instruction: Option<String>,
     pub interval_mins: u64,
-    /// Single characters mapped to hex colours, shared by terminal and PNG rendering.
+    /// Single characters mapped to hex colours, used by the terminal view.
     #[serde(default)]
     pub palette: HashMap<String, String>,
     #[serde(default)]
@@ -204,9 +163,7 @@ base_url = "https://example.invalid/v1"
 model = "test-model"
 
 [render]
-font_path = "/System/Library/Fonts/Menlo.ttc"
 fg = "#c7c7c7"
-bg = "#101410"
 "##;
 
     fn write_config(tag: &str, body: &str) -> (TempDir, PathBuf) {
@@ -228,13 +185,6 @@ bg = "#101410"
         assert_eq!(cfg.provider.cost_per_mtok_output, None);
         assert_eq!(cfg.render.cols, 80);
         assert_eq!(cfg.render.rows, 24);
-        assert_eq!(cfg.render.font_size, 14.0);
-        assert_eq!(cfg.display.display, None);
-        assert_eq!(cfg.display.wallpaper_cmd, None);
-        assert_eq!(
-            resolve_display_mode(cfg.display.display, None),
-            DisplayMode::Terminal
-        );
     }
 
     #[test]
@@ -247,9 +197,7 @@ bg = "#101410"
              cost_per_mtok_input = 0.16\n\
              cost_per_mtok_output = 0.5\n\n\
              [render]\n\
-             font_path = \"/System/Library/Fonts/Menlo.ttc\"\n\
-             fg = \"#c7c7c7\"\n\
-             bg = \"#101410\"\n",
+             fg = \"#c7c7c7\"\n",
         );
         let cfg = Config::load(&path).expect("config with prices parses");
         assert_eq!(cfg.provider.cost_per_mtok_input, Some(0.16));
@@ -300,39 +248,17 @@ bg = "#101410"
     }
 
     #[test]
-    fn display_section_and_overrides_parse() {
-        let (_dir, path) = write_config(
-            "display-section",
-            &format!("{MINIMAL_CONFIG}\n[display]\ndisplay = \"both\"\n"),
-        );
-        let cfg = Config::load(&path).expect("config parses");
-        assert_eq!(cfg.display.display, Some(DisplayMode::Both));
-        // Invocation override wins; config is used otherwise; terminal is the fallback.
-        assert_eq!(
-            resolve_display_mode(cfg.display.display, Some(DisplayMode::Wallpaper)),
-            DisplayMode::Wallpaper
-        );
-        assert_eq!(
-            resolve_display_mode(None, Some(DisplayMode::Terminal)),
-            DisplayMode::Terminal
-        );
-        assert_eq!(
-            resolve_display_mode(Some(DisplayMode::Both), None),
-            DisplayMode::Both
-        );
-        assert_eq!(resolve_display_mode(None, None), DisplayMode::Terminal);
-    }
-
-    #[test]
     fn unknown_config_keys_are_named_not_ignored() {
         // A key under the wrong table (or a typo) would otherwise vanish silently —
-        // e.g. wallpaper_cmd under [render] meant the hook never ran with no explanation.
-        let raw = format!("{MINIMAL_CONFIG}\n[display]\nwallpaper_cm = \"false\"\n");
+        // e.g. a leftover wallpaper_cmd after the 2026-12-03 PNG/wallpaper removal must
+        // be named, not silently ignored. (MINIMAL_CONFIG ends inside [render], so the
+        // appended key lands there.)
+        let raw = format!("{MINIMAL_CONFIG}\nwallpaper_cmd = \"x\"\n");
         let (_dir, path) = write_config("unknown-key", &raw);
         let err = Config::load(&path).expect_err("unknown key must be rejected");
         let shown = format!("{err:#}");
         assert!(
-            shown.contains("wallpaper_cm"),
+            shown.contains("wallpaper_cmd"),
             "error must name the unknown key: {shown}"
         );
     }

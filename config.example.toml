@@ -24,14 +24,5 @@ temperature = 0.9
 [render]
 cols = 80
 rows = 24
-font_path = "/System/Library/Fonts/Menlo.ttc"
-font_size = 14.0
+# Default glyph colour for characters the theme palette does not map (terminal view).
 fg = "#c7c7c7"
-bg = "#101410"
-
-[display]
-# terminal (default) | wallpaper | both — overridable per command with --mode
-display = "terminal"
-# Shell template run after each successful tick in wallpaper/both mode; {file} becomes
-# the rendered PNG path. Failures never fail the tick.
-# wallpaper_cmd = "osascript -e 'tell application \"System Events\" to tell every desktop to set picture to POSIX file \"{file}\"'"

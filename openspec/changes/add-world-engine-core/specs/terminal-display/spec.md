@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Requirement: Live terminal view is the default display
+### Requirement: Live terminal view is the only display
 When `run <world>` executes, the process SHALL display the current frame live in the
 terminal: clear the visible area and redraw the frame (chronicle header + grid) with
 ANSI colours after every accepted tick, refreshed each interval — without scrolling
@@ -34,10 +34,9 @@ last painted frame readable on screen (not erasing it).
 - **THEN** the process exits 0 with the last frame still visible and cursor restored
 
 ### Requirement: Headless and non-TTY operation
-When stdout is not a TTY (e.g. the process is launched by launchd in wallpaper-only
-mode), the terminal view SHALL be skipped gracefully; ticking, frame storage, and PNG
-rendering continue unaffected.
+When stdout is not a TTY (e.g. the process is launched by launchd or piped), the
+terminal view SHALL be skipped gracefully; ticking and frame storage continue unaffected.
 
 #### Scenario: Running under launchd
-- **WHEN** `run forest` is launched by launchd with display mode `wallpaper`
-- **THEN** frames are produced and the wallpaper updates with no terminal output assumptions
+- **WHEN** `run forest` is launched by launchd (no TTY)
+- **THEN** frames are produced with no terminal output assumptions

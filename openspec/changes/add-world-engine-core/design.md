@@ -2,9 +2,10 @@
 
 ## Context
 
-Greenfield: the repo currently contains only the OpenSpec scaffolding, this change, and a
-scratch exploration file (`World Engine Rust Scaffold.rs`, temporary, to be deleted — its
-shapes informed the dependency set and module layout but none of it is committed code).
+Greenfield: the repo started with only the OpenSpec scaffolding, this change, and a
+scratch exploration file (`World Engine Rust Scaffold.rs`, deleted 2026-12-03 — its
+shapes informed the dependency set and module layout but none of it was committed code).
+The original pre-OpenSpec proposal document was deleted alongside it.
 Everything in the founding proposal is new. Decisions already fixed at proposal time live in
 openspec/project.md (decision table); this file records what was still open plus the verified
 dependency set.
@@ -12,10 +13,10 @@ dependency set.
 ## Goals / Non-Goals
 
 **Goals:**
-- One blocking Rust binary `ascii-we` covering tick/run/list/show/revert/play.
+- One blocking Rust binary `ascii-we` covering tick/run/list/revert/play.
 - A world survives bad model output: sanitise, then stand still — never corrupt history.
 - Provider-agnostic inference via three config values + `payload_extra` escape hatch.
-- Terminal-first display; PNG + wallpaper as an output mode, not the centre.
+- Terminal-only display: a pure terminal application (owner decision 2026-12-03).
 
 **Non-Goals:**
 - Everything in the "Out of scope" list of proposal.md (future changes per roadmap).
@@ -41,10 +42,10 @@ dependency set.
    | toml | 1.2.3 | config.toml + theme.toml parsing (`toml::from_str`) | crates.io API |
    | reqwest | 0.13.5 | `blocking` + `json` features; TLS via `rustls` (0.13 default-tls is rustls; no native-tls dependency) | crates.io API incl. feature list |
    | crossterm | 0.29.0 | clear-and-redraw, raw-mode-free ANSI output, cursor visibility | crates.io API |
-   | image | 0.25.10 | PNG only (`default-features = false`, features = `png`) | crates.io API |
-   | fontdue | 0.9.5 | glyph rasterisation; cell width from advance of 'M' | crates.io API |
 
    All crates are within the agreed set in openspec/config.yaml; no approval needed.
+   `image` 0.25.10 and `fontdue` 0.9.5 were part of the original set and were removed with
+   the PNG pipeline (decision 7, 2026-12-03).
 
 3. **Module layout: single crate, plain modules, no async.**
    `src/main.rs` (CLI parse + dispatch), `src/cli.rs` (clap types), `src/config.rs`
@@ -52,10 +53,9 @@ dependency set.
    (chat-completions client, key resolution, `payload_extra` merge), `src/store.rs` (frame
    paths, HEAD resolution, load/append, revert, fork guard), `src/sanitize.rs` (chronicle
    extraction, fence stripping, grid lock-in), `src/tick.rs` (genesis + ordinary tick, run
-   loop), `src/display.rs` (crossterm live view, palette→ANSI, play), `src/render.rs`
-   (fontdue+image PNG renderer, wallpaper hook). The scratch scaffold's single-file shapes
-   (config structs, sanitiser, frame paths) carry over as the starting point for the
-   corresponding modules.
+   loop), `src/display.rs` (crossterm live view, palette→ANSI, play). The scratch scaffold's
+   single-file shapes (config structs, sanitiser, frame paths) carry over as the starting
+   point for the corresponding modules.
 
 4. **Model id: `zai-org/GLM-5.3-Flash` at `https://api.inceptron.io/v1` with
    `api_key_env = "INCEPTRON_API_KEY"`** — verified against the owner's working
@@ -65,7 +65,7 @@ dependency set.
 
 5. **Secrets layout:** `config.toml` is gitignored; `config.example.toml` is committed and
    resolves the key via `api_key_env = "INCEPTRON_API_KEY"`. World runtime state
-   (`worlds/*/history/`, `HEAD`, `current.png`) is gitignored; only `theme.toml` files are
+   (`worlds/*/history/`, `HEAD`) is gitignored; only `theme.toml` files are
    committed. `INCEPTRON_API_KEY` never appears in the repo, logs, or tests.
 
 6. **Accepted risks (from proposal §5, carried into this design):**
@@ -75,6 +75,15 @@ dependency set.
      truncation/scrollback; `add-resizable-view` is the future path.
    - *Cost*: full-grid redraw per tick defeats prompt caching on the frame body; acceptable at
      flash-tier prices; log a token-count line per tick when the provider reports usage.
+
+7. **PNG/wallpaper output removed; terminal-only engine (owner decision 2026-12-03).**
+   The engine is a pure terminal application: the `render-pipeline` capability (PNG
+   rendering, `terminal|wallpaper|both` display modes, the `wallpaper_cmd` hook, the `show`
+   verb, and `--mode`) is deleted along with `src/render.rs` and the `fontdue`/`image`
+   crates. `[render]` keeps `cols`/`rows`/`fg` only (`fg` colours unmapped glyphs in the
+   terminal view). Supersedes the display-modes hard constraint that previously stood in
+   openspec/config.yaml; stale `current.png` files and gitignore entries were removed with
+   the pipeline.
 
 ## Open Questions
 

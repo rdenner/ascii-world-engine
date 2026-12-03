@@ -5,10 +5,10 @@ use anyhow::{Context, Result};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::config::{Config, DisplayMode, Theme};
+use crate::config::{Config, Theme};
 use crate::display::{self, TermGuard};
 use crate::provider::{ChatClient, Provider, Usage};
-use crate::{lexicon, render, sanitize, store, usage};
+use crate::{lexicon, sanitize, store, usage};
 
 /// Outcome of one tick. The CLI prints its effects directly; the fields are consumed
 /// by the stubbed-provider tests (task 4.1) and by future changes reading tick results.
@@ -40,9 +40,9 @@ pub fn standard_instruction(cols: u32, rows: u32) -> String {
 }
 
 /// Run one tick against the real provider configured in `cfg`.
-pub fn tick_once(root: &Path, world: &str, cfg: &Config, mode: DisplayMode) -> Result<TickReport> {
+pub fn tick_once(root: &Path, world: &str, cfg: &Config) -> Result<TickReport> {
     let provider = Provider::new(&cfg.provider)?;
-    tick_once_with(root, world, cfg, mode, &provider)
+    tick_once_with(root, world, cfg, &provider)
 }
 
 /// One tick with an injected client (the seam used for stubbed-provider tests).
@@ -50,7 +50,6 @@ pub fn tick_once_with(
     root: &Path,
     world: &str,
     cfg: &Config,
-    mode: DisplayMode,
     client: &dyn ChatClient,
 ) -> Result<TickReport> {
     let dir = store::ensure_world(root, world)?;
@@ -113,7 +112,7 @@ pub fn tick_once_with(
     register_blocks(&dir, world, &lexicon, &block_lines, n);
 
     let frame = store::load_frame(&dir, n)?;
-    show_frame(&dir, world, &frame, &theme, cfg, mode)?;
+    display::draw_frame(world, &frame, &theme, cfg)?;
 
     log_call(&dir, cfg, "frame", Some(n), completion.usage.as_ref());
 
@@ -248,37 +247,16 @@ fn register_blocks(
     }
 }
 
-/// Where an accepted frame appears, per the resolved display mode.
-fn show_frame(
-    dir: &Path,
-    world: &str,
-    frame: &store::Frame,
-    theme: &Theme,
-    cfg: &Config,
-    mode: DisplayMode,
-) -> Result<()> {
-    match mode {
-        DisplayMode::Terminal => display::draw_frame(world, frame, theme, cfg)?,
-        DisplayMode::Wallpaper => {
-            render::render_and_set_wallpaper(dir, frame, theme, cfg, true)?;
-        }
-        DisplayMode::Both => {
-            display::draw_frame(world, frame, theme, cfg)?;
-            render::render_and_set_wallpaper(dir, frame, theme, cfg, true)?;
-        }
-    }
-    Ok(())
-}
-
 /// Tick a world forever at its theme interval, continuing past failed ticks, until
 /// interrupted with Ctrl-C (clean exit 0, cursor restored, last frame left visible).
-pub fn run(root: &Path, world: &str, cfg: &Config, mode: DisplayMode) -> Result<()> {
+pub fn run(root: &Path, world: &str, cfg: &Config) -> Result<()> {
     let dir = store::ensure_world(root, world)?;
     let theme = Theme::load(&dir, world)?;
     let provider = Provider::new(&cfg.provider)?;
     let interval = Duration::from_secs(theme.interval_mins.saturating_mul(60));
-    let interactive = matches!(mode, DisplayMode::Terminal | DisplayMode::Both);
-    let guard = TermGuard::activate(interactive)?;
+    // TermGuard::activate is inert without a TTY, so non-interactive contexts
+    // (launchd, pipes) get plain sleeps and no terminal state changes.
+    let guard = TermGuard::activate(true)?;
 
     display::print_line(&format!(
         "[{world}] running: one tick every {} min — press Ctrl-C to stop",
@@ -286,7 +264,7 @@ pub fn run(root: &Path, world: &str, cfg: &Config, mode: DisplayMode) -> Result<
     ));
 
     let result = loop {
-        if let Err(e) = tick_once_with(root, world, cfg, mode, &provider) {
+        if let Err(e) = tick_once_with(root, world, cfg, &provider) {
             display::print_err_line(&format!("[{world}] tick failed: {e:#}"));
         }
         match guard.sleep(interval) {
@@ -302,7 +280,7 @@ pub fn run(root: &Path, world: &str, cfg: &Config, mode: DisplayMode) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{DisplayCfg, ProviderCfg, RenderCfg};
+    use crate::config::{ProviderCfg, RenderCfg};
     use crate::provider::Completion;
     use crate::testing::TestWorld;
     use crate::usage::UsageRecord;
@@ -323,14 +301,7 @@ mod tests {
             render: RenderCfg {
                 cols: 20,
                 rows: 6,
-                font_path: "unused".into(),
-                font_size: 12.0,
                 fg: "#ffffff".into(),
-                bg: "#000000".into(),
-            },
-            display: DisplayCfg {
-                display: None,
-                wallpaper_cmd: None,
             },
         }
     }
@@ -400,14 +371,8 @@ mod tests {
         let cfg = test_config();
         let stub = Stub::new(&reply("The forest wakes.", &["....T...."; 6]));
 
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect("genesis tick succeeds");
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect("genesis tick succeeds");
 
         assert_eq!(report.frame, Some(1));
         assert!(!report.stood_still);
@@ -440,14 +405,8 @@ interval_mins = 1
         );
         let cfg = test_config();
         let stub = Stub::new(&reply("ignored", &["."; 6]));
-        let err = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect_err("genesis tick without genesis prompt must fail");
+        let err = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect_err("genesis tick without genesis prompt must fail");
         assert!(format!("{err:#}").contains("no genesis prompt"));
         assert!(stub.recorded().is_empty(), "no provider call was made");
     }
@@ -466,14 +425,8 @@ interval_mins = 1
         let content = reply("The stream rises.", &[grid_row.as_str(); 6]);
         let stub = Stub::new(&content);
 
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect("ordinary tick succeeds");
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect("ordinary tick succeeds");
         assert_eq!(report.frame, Some(8));
 
         let (system, user) = &stub.recorded()[0];
@@ -497,14 +450,8 @@ interval_mins = 1
         let before = std::fs::read(store::frame_path(&world.dir(), 1)).unwrap();
 
         let stub = Stub::new("The forest grows quiet as dusk settles.");
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect("stand-still tick exits 0");
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect("stand-still tick exits 0");
 
         assert!(report.stood_still);
         assert_eq!(report.frame, None);
@@ -526,14 +473,8 @@ interval_mins = 1
         store::set_head(&world.dir(), 87).unwrap();
 
         let stub = Stub::new(&reply("never called", &["."; 6]));
-        let err = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect_err("fork collision must refuse");
+        let err = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect_err("fork collision must refuse");
 
         assert!(format!("{err:#}").contains("fork collision"));
         assert!(stub.recorded().is_empty(), "no provider call was spent");
@@ -562,14 +503,8 @@ interval_mins = 1
         }
         // An empty content string is a valid response that sanitises to nothing:
         // stand still, exit 0, nothing written.
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &EmptyReply,
-        )
-        .expect("empty content stands still with exit 0");
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &EmptyReply)
+            .expect("empty content stands still with exit 0");
         assert!(report.stood_still);
         assert_eq!(store::head_number(&world.dir()).unwrap(), 0);
         assert!(!store::frame_path(&world.dir(), 1).exists());
@@ -589,14 +524,8 @@ interval_mins = 1
         }
         // A provider-level failure (bad status, missing content) propagates: the tick
         // exits non-zero and no frame is written.
-        let err = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &FailingClient,
-        )
-        .expect_err("provider errors propagate");
+        let err = tick_once_with(world.worlds_root(), &world.name, &cfg, &FailingClient)
+            .expect_err("provider errors propagate");
         assert!(format!("{err:#}").contains("500"));
         assert_eq!(store::head_number(&world.dir()).unwrap(), 0);
         assert!(!store::frame_path(&world.dir(), 1).exists());
@@ -607,14 +536,7 @@ interval_mins = 1
         let world = TestWorld::new("tick-report");
         let cfg = test_config();
         let stub = Stub::new(&reply("A chronicle line.", &["....T...."; 6]));
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
         assert_eq!(report.chronicle.as_deref(), Some("A chronicle line."));
     }
 
@@ -623,7 +545,7 @@ interval_mins = 1
         let root = crate::testing::TempDir::new("tick-missing-world");
         let cfg = test_config();
         let stub = Stub::new(&reply("x", &["."; 6]));
-        let err = tick_once_with(&root.path, "nowhere", &cfg, DisplayMode::Terminal, &stub)
+        let err = tick_once_with(&root.path, "nowhere", &cfg, &stub)
             .expect_err("missing world must fail");
         assert!(format!("{err:#}").contains("nowhere"));
     }
@@ -644,14 +566,7 @@ interval_mins = 1
         let world = TestWorld::new("usage-frame");
         let cfg = test_config();
         let stub = Stub::new(&reply("Growth.", &["....T...."; 6]));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
 
         let records = read_log(&world);
         assert_eq!(records.len(), 1, "exactly one line per completed call");
@@ -674,14 +589,7 @@ interval_mins = 1
         seed_frame(&world, 1, "before", grid(20, 6, 'x'));
         store::set_head(&world.dir(), 1).unwrap();
         let stub = Stub::new("prose only, no grid");
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
         assert!(report.stood_still);
 
         let records = read_log(&world);
@@ -701,14 +609,8 @@ interval_mins = 1
                 Err(anyhow::anyhow!("provider returned 503 Service Unavailable"))
             }
         }
-        let err = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &FailingClient,
-        )
-        .expect_err("provider errors propagate");
+        let err = tick_once_with(world.worlds_root(), &world.name, &cfg, &FailingClient)
+            .expect_err("provider errors propagate");
 
         let records = read_log(&world);
         assert_eq!(records.len(), 1);
@@ -731,14 +633,8 @@ interval_mins = 1
         seed_frame(&world, 6, "future", grid(20, 6, 'x'));
         store::set_head(&world.dir(), 5).unwrap();
         let stub = Stub::new(&reply("never called", &["."; 6]));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .expect_err("fork collision refuses");
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub)
+            .expect_err("fork collision refuses");
 
         assert!(
             !crate::usage::log_path(&world.dir()).exists(),
@@ -769,14 +665,7 @@ interval_mins = 1
             &["....T...."; 6],
             &["doe — a roe deer at the treeline", "  (o.o)"],
         ));
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
         assert_eq!(report.frame, Some(1));
 
         let lex = crate::lexicon::load(&world.dir()).unwrap();
@@ -798,14 +687,7 @@ interval_mins = 1
                 "doe — a roe deer",                   // valid
             ],
         ));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
 
         let lex = crate::lexicon::load(&world.dir()).unwrap();
         assert_eq!(lex.blocks.len(), 1);
@@ -824,14 +706,7 @@ interval_mins = 1
             &["doe — never stored"], // never even reached: parse happens after frame
         ));
         // A prose-only body stands still regardless of the blocks section.
-        let report = tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        let report = tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
         assert!(report.stood_still);
         assert!(!crate::lexicon::path(&world.dir()).exists());
     }
@@ -851,14 +726,7 @@ interval_mins = 1
         crate::lexicon::save(&world.dir(), &lex).unwrap();
 
         let stub = Stub::new(&reply("Quiet.", &["....T...."; 6]));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
 
         let (_, user) = &stub.recorded()[0];
         assert!(user.contains("KNOWN SHAPES"));
@@ -882,14 +750,7 @@ genesis = "draw the beginning"
         seed_frame(&world, 1, "first", grid(20, 6, 'x'));
         store::set_head(&world.dir(), 1).unwrap();
         let stub = Stub::new(&reply("Quiet.", &["....T...."; 6]));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
         let (_, user) = &stub.recorded()[0];
         assert!(
             !user.contains("KNOWN SHAPES (already part of the scene"),
@@ -903,14 +764,7 @@ genesis = "draw the beginning"
         // Genesis stays bare: neither legend nor invitation.
         let world2 = TestWorld::new("lexicon-genesis");
         let stub2 = Stub::new(&reply("Dawn.", &["....T...."; 6]));
-        tick_once_with(
-            world2.worlds_root(),
-            &world2.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub2,
-        )
-        .unwrap();
+        tick_once_with(world2.worlds_root(), &world2.name, &cfg, &stub2).unwrap();
         let (_, user2) = &stub2.recorded()[0];
         assert!(
             !user2.contains("KNOWN SHAPES (already part of the scene"),
@@ -927,14 +781,7 @@ genesis = "draw the beginning"
         lex.upsert(crate::lexicon::parse_section(&["mill — the mill"], 0));
         crate::lexicon::save(&world3.dir(), &lex).unwrap();
         let stub3 = Stub::new(&reply("Dawn.", &["....T...."; 6]));
-        tick_once_with(
-            world3.worlds_root(),
-            &world3.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub3,
-        )
-        .unwrap();
+        tick_once_with(world3.worlds_root(), &world3.name, &cfg, &stub3).unwrap();
         let (_, user3) = &stub3.recorded()[0];
         assert!(
             !user3.contains("KNOWN SHAPES (already part of the scene"),
@@ -968,14 +815,7 @@ chronicle_window = 3
         store::set_head(&world.dir(), 5).unwrap();
 
         let stub = Stub::new(&reply("Next.", &["....T...."; 6]));
-        tick_once_with(
-            world.worlds_root(),
-            &world.name,
-            &cfg,
-            DisplayMode::Terminal,
-            &stub,
-        )
-        .unwrap();
+        tick_once_with(world.worlds_root(), &world.name, &cfg, &stub).unwrap();
 
         let (_, user) = &stub.recorded()[0];
         assert!(user.contains("- c3") && user.contains("- c5"));

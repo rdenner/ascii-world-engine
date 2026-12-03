@@ -33,7 +33,7 @@ fn terminal_too_small(term_cols: u16, term_rows: u16, cols: u32, rows: u32) -> b
 }
 
 /// Colour one grid line with 24-bit SGR sequences: palette glyphs in their colour,
-/// unmapped glyphs in the default foreground. Shared shape with the PNG renderer.
+/// unmapped glyphs in the default foreground.
 pub fn colorize_line(line: &str, palette: &HashMap<char, [u8; 3]>, fg: [u8; 3]) -> String {
     let mut out = String::new();
     for ch in line.chars() {

@@ -15,7 +15,6 @@ config.toml
 # World runtime state — theme.toml stays committed, everything else is data
 worlds/*/history/
 worlds/*/HEAD
-worlds/*/current.png
 worlds/*/chronicle.md
 worlds/*/usage.jsonl
 worlds/*/lexicon.toml

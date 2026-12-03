@@ -8,7 +8,6 @@ mod config;
 mod display;
 mod lexicon;
 mod provider;
-mod render;
 mod sanitize;
 mod store;
 #[cfg(test)]
@@ -20,7 +19,7 @@ use anyhow::{bail, Result};
 use clap::Parser;
 
 use crate::cli::{Cli, Command};
-use crate::config::{resolve_display_mode, Config, DisplayMode, Theme};
+use crate::config::{Config, Theme};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -70,39 +69,12 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Tick { world } => {
             let cfg = Config::load(&cli.config)?;
-            let mode = resolve_display_mode(cfg.display.display, cli.mode);
-            tick::tick_once(&worlds, &world, &cfg, mode)?;
+            tick::tick_once(&worlds, &world, &cfg)?;
             Ok(())
         }
         Command::Run { world } => {
             let cfg = Config::load(&cli.config)?;
-            let mode = resolve_display_mode(cfg.display.display, cli.mode);
-            tick::run(&worlds, &world, &cfg, mode)
-        }
-        Command::Show {
-            world,
-            frame,
-            wallpaper,
-        } => {
-            let cfg = Config::load(&cli.config)?;
-            let mode = resolve_display_mode(cfg.display.display, cli.mode);
-            let dir = store::ensure_world(&worlds, &world)?;
-            let theme = Theme::load(&dir, &world)?;
-            let n = match frame {
-                Some(n) => n,
-                None => store::head_number(&dir)?,
-            };
-            if n == 0 {
-                bail!("world \"{world}\" has no frames yet — run a tick first");
-            }
-            let frame = store::load_frame(&dir, n)?;
-            // HEAD is untouched: show renders on demand without ticking.
-            let png = render::render_and_set_wallpaper(&dir, &frame, &theme, &cfg, wallpaper)?;
-            println!("[{world}] rendered frame {n:06} -> {}", png.display());
-            if matches!(mode, DisplayMode::Terminal | DisplayMode::Both) {
-                display::draw_frame(&world, &frame, &theme, &cfg)?;
-            }
-            Ok(())
+            tick::run(&worlds, &world, &cfg)
         }
         Command::Play {
             world,
