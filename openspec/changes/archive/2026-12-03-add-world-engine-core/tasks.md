@@ -36,14 +36,18 @@
       continue). Verified by: short manual run with an unreachable provider — loop continues.
 
 ## 5. Terminal display
-- [ ] 5.1 Implement crossterm clear-and-redraw live view (chronicle header + coloured grid),
-      too-small-terminal warning once. Verified by: manual `run` in a small terminal window.
+- [x] 5.1 Implement crossterm clear-and-redraw live view (chronicle header + coloured grid),
+      too-small-terminal warning once. Verified by: owner sessions 2026-12-03 — frame sits in
+      place with header above the grid, palette colours match, warning prints once in a small
+      window (on its own line after the display.rs fix; header truncation at grid width is
+      by design).
 - [x] 5.2 Implement palette→ANSI 24-bit mapping. Verified by:
       unit test mapping a palette entry + fallback for unmapped glyphs.
 - [x] 5.3 Handle non-TTY stdout gracefully (skip display, keep ticking). Verified by:
       piping `run` output — ticks proceed with no escape-sequence output.
-- [ ] 5.4 Handle Ctrl-C cleanly (cursor restore, leave last frame visible, exit 0).
-      Verified by: manual Ctrl-C during `run`.
+- [x] 5.4 Handle Ctrl-C cleanly (cursor restore, leave last frame visible, exit 0).
+      Verified by: owner session 2026-12-03 — Ctrl-C during `run` exits 0 (`echo $?`), last
+      frame left on screen, cursor restored.
 - [x] 5.5 Implement `play` flipbook on the same display code path. Verified by: manual
       `play --from 1 --to 5` over generated frames.
 
@@ -55,13 +59,17 @@
 
 ## 7. CLI polish
 - [x] 7.1 Implement `list` and consistent error reporting. Verified by: manual runs.
-- [ ] 7.2 Write README: config reference, terminal-view behaviour, Inceptron + Ollama
-      quickstarts. Verified by: fresh-clone walkthrough of the Inceptron quickstart.
+- [x] 7.2 Write README: config reference, terminal-view behaviour, Inceptron + Ollama
+      quickstarts. Verified by: owner fresh-clone walkthrough of the Inceptron quickstart,
+      2026-12-03 — no gaps found.
 
 ## 8. Validation
 - [x] 8.1 `openspec validate add-world-engine-core --strict` passes. Verified by: command
       exits 0.
-- [ ] 8.2 Terminal acceptance: run forest 10 minutes in a visible terminal; confirm in-place
-      redraw, colours, clean Ctrl-C. Verified by: owner observes the session.
+- [x] 8.2 Terminal acceptance: run forest 10 minutes in a visible terminal; confirm in-place
+      redraw, colours, clean Ctrl-C. Verified by: owner session 2026-12-03 — frame sits in
+      place, palette colours match theme, Ctrl-C exits 0, HEAD advanced after the tick.
+      Side finding: the too-small warning appended to the picture's last line — fixed in
+      `display.rs` (stderr diagnostics start on a fresh line; regression test included).
 - [x] 8.3 Time-travel acceptance: revert to frame 3, resume, replay both timelines.
       Verified by: `revert`/`tick`/`play` session transcript; fork guard refusal demonstrated.
