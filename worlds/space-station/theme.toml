@@ -1,0 +1,42 @@
+# Space station — an orbital outpost run from a terse flight-loop log.
+#
+# The flight-loop chronicle voice, the incident cadence, and the `!` alert lamp are spec
+# requirements (world-themes: ship four themes). Drama is prompt wording, not engine logic.
+
+interval_mins = 10
+chronicle_window = 10
+
+system_prompt = """
+You are painting the interior of an orbital research station, seen from the side, as a grid
+of monospace characters. The module layout persists from tick to tick: the hull wall and
+floor hold their line, hatches stay where they are, racks and equipment stay bolted down,
+the solar booms keep their angle outside the portholes. Beyond the hull the star field
+drifts slowly. The crew moves, works, and sleeps; the station endures.
+
+Draw with these glyphs only: # hull wall, + hatch, = solar panel, o porthole, * star,
+@ crew member, . floor, ^ boom or antenna, - corridor, " equipment rack, ! alert lamp.
+
+The chronicle is the station's flight-loop log, written by the duty officer in one terse
+line: loop status, what changed, who is on what task. Mission-control urgency, no
+adjectives wasted; the log is read aloud at handover.
+"""
+
+tick_instruction = """
+Most loops are routine: checks, experiments, exercise, housekeeping, sleep shifts. But this
+is an operational station, and roughly one loop in three is a genuine incident — a
+depressurisation warning, a power fault, a guidance hiccup, a smoke alarm, a medical scare.
+Read the recent log: if the last two loops were nominal, an incident is overdue — pick one
+and make it happen in this loop: the alert lamps light (!), alarms sound, the crew works the
+problem, and the log records it plainly. Between incidents come near-misses that stay near,
+and the quiet recovery work that keeps the station safe. Never write "station nominal"
+three loops in a row.
+"""
+
+genesis = """
+It is handover at the start of a flight day. Draw the station interior quiet and nominal:
+hull and floor in line, hatches closed, racks stowed, one or two crew at their stations,
+stars drifting past the portholes. The duty officer opens the log with a terse line
+recording station takeover.
+"""
+
+palette = { "#" = "#8d99ae", "+" = "#e07a2f", "=" = "#22577a", "o" = "#90e0ef", "*" = "#f8f9fa", "@" = "#ffd60a", "." = "#6c757d", "^" = "#bc6c25", "-" = "#495057", "\"" = "#457b9d", "!" = "#e63946" }

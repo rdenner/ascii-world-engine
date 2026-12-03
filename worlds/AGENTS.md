@@ -5,8 +5,8 @@ These instructions apply to files below `worlds/`.
 ## What is code and what is data
 
 - `worlds/<name>/theme.toml` is code: committed, reviewed, shipped with the repo. The shipped
-  themes (`forest`, `kingdoms`) are spec requirements — change them only through an OpenSpec
-  change (e.g. `add-aquarium-theme` for a new world).
+  themes (`forest`, `kingdoms`, `aquarium`, `space-station`) are spec requirements — change
+  them only through an OpenSpec change (e.g. `add-aquarium-theme` for a new world).
 - `HEAD` and `history/` are runtime data: gitignored, never committed, never hand-edited. A
   world is backed up with plain `cp -r`.
 
