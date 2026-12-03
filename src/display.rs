@@ -123,9 +123,17 @@ pub fn print_line(text: &str) {
     let _ = out.flush();
 }
 
+/// One stderr diagnostic as full bytes: starts on a fresh line (a drawn frame leaves the
+/// cursor at the end of the last grid line, so the message must not append to the
+/// picture) and ends with `\r\n` (raw mode disables ONLCR, so a bare `\n` would
+/// staircase; `\r\n` is correct in both modes).
+fn err_line(text: &str) -> String {
+    format!("\r\n{text}\r\n")
+}
+
 pub fn print_err_line(text: &str) {
     let mut err = stderr();
-    let _ = writeln!(err, "{text}\r");
+    let _ = write!(err, "{}", err_line(text));
     let _ = err.flush();
 }
 
@@ -238,5 +246,18 @@ mod tests {
         assert!(!is_quit_key(&plain));
         let other = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
         assert!(!is_quit_key(&other));
+    }
+
+    #[test]
+    fn err_diagnostics_start_on_a_fresh_line_below_the_picture() {
+        // Regression: stderr warnings used to append straight onto the last grid line
+        // of a drawn frame, because the draw leaves the cursor mid-line with no
+        // trailing newline.
+        let line = err_line("warning: terminal is 60x24, smaller than the 80x24 grid");
+        assert!(
+            line.starts_with("\r\n"),
+            "the warning must start on its own line, got {line:?}"
+        );
+        assert!(line.ends_with("\r\n"), "the line must end with CR-LF");
     }
 }
