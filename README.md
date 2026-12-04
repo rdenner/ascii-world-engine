@@ -1,5 +1,7 @@
 # ASCII World Engine
 
+[![CI](https://github.com/rdenner/ascii-world-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/rdenner/ascii-world-engine/actions/workflows/ci.yml)
+
 An evolving ASCII world driven by inference, living in your terminal — backed by immutable
 history and time travel.
 
