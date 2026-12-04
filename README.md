@@ -3,6 +3,8 @@
 An evolving ASCII world driven by inference, living in your terminal — backed by immutable
 history and time travel.
 
+![The forest world, redrawn by the model every tick](forest.gif)
+
 `ascii-we` grows small ASCII worlds (a forest, kingdoms) by asking a cheap LLM to redraw the
 scene every N minutes. Each tick produces one immutable *frame*: a one-line chronicle entry plus
 an exact 80×24 grid. Frames display live in the terminal (cmatrix-style, ANSI colours). Time
