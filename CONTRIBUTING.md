@@ -43,3 +43,16 @@ tasks live there. If your change touches behaviour, check whether an existing sp
 propose the change first in an issue.
 
 Keep PRs focused: one change, its tests, and the matching `tasks.md` checkbox updates.
+
+## Releasing
+
+Releases are automated (`.github/workflows/release.yml`): pushing a `v*` tag runs the quality
+gates, builds an Apple Silicon macOS binary, and publishes a GitHub Release with
+auto-generated notes, a tarball, and a SHA256 checksum.
+
+1. Bump `version` in `Cargo.toml`, then run `cargo check` so `Cargo.lock` follows.
+2. Commit: `git commit -am "chore: release v0.1.0"`.
+3. Tag and push: `git tag v0.1.0 && git push origin main v0.1.0`.
+
+The tag version must match `Cargo.toml` — the release workflow fails otherwise. A tag whose
+commit fails the gates never produces a release.
