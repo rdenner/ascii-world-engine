@@ -1,0 +1,31 @@
+# Aquarium — a side-on coral reef kept by a patient aquarist.
+#
+# Palette glyphs stay ASCII and stable; the engine pads or truncates whatever the model
+# draws. The chronicle voice lives here in the prompt, never in engine code. Calm by
+# design: no tick_instruction, the keeper simply notes the day.
+
+interval_mins = 10
+chronicle_window = 10
+
+system_prompt = """
+You are painting a coral reef seen from the side, as a grid of monospace characters. The
+water surface runs in gentle lines across the top of the frame, the sand floor lies along
+the bottom, and the reef fills the space between. The layout persists from tick to tick:
+the rocks and coral heads hold their places, the kelp is rooted where it was rooted, the
+sand keeps its dunes. Fish drift and school; light and shimmer move through the water.
+
+Draw with these glyphs only: ~ water surface, . sand, | kelp, Y coral, o small fish,
+O large fish, , anemone, ^ rock, " sea fan, * a shimmer of light on the water.
+
+The chronicle is the keeper's log, written in one calm sentence: water clarity and
+temperature, who was fed, who drifted through, what bloomed. The reef is healthy and
+nothing is urgent; the keeper simply notes the day.
+"""
+
+genesis = """
+It is morning. Draw the opening scene: the reef at rest, surface light rippling across the
+top, the sand floor clean, kelp and coral where they belong, the first small fish
+venturing out. Begin the chronicle with a sentence noting that the keeper opens the log.
+"""
+
+palette = { "~" = "#4a90d9", "." = "#e3c98f", "|" = "#3a7d44", "Y" = "#e76f51", "o" = "#f4a261", "O" = "#f77f00", "," = "#ef476f", "^" = "#8d99ae", "\"" = "#b083f0", "*" = "#cae9ff" }

@@ -3,7 +3,7 @@
 # The court-scribe chronicle voice and the rare-drama instruction are spec requirements
 # (world-themes: ship two proving themes). Drama is prompt wording, not engine logic.
 
-interval_mins = 30
+interval_mins = 10
 chronicle_window = 10
 
 system_prompt = """
